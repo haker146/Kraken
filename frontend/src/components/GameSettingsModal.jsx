@@ -10,19 +10,6 @@ const TABS = [
   { id: 'advanced', label: 'Advanced',      icon: HardDrive},
 ];
 
-const MOCK_DLC = [
-  { id: 1, name: 'Phantom Liberty', size: '18 GB', locked: true  },
-  { id: 2, name: 'Cyberpunk Bonus Content', size: '1.2 GB', locked: false },
-  { id: 3, name: 'Original Soundtrack', size: '3.1 GB', locked: true },
-  { id: 4, name: 'Digital Artbook', size: '450 MB', locked: false },
-];
-
-const MOCK_SAVES = [
-  { id: 1, name: 'Autosave', date: '2024-01-15 22:34', size: '12 MB' },
-  { id: 2, name: 'Manual Save 1', date: '2024-01-14 18:10', size: '11 MB' },
-  { id: 3, name: 'Manual Save 2', date: '2024-01-12 09:45', size: '10 MB' },
-];
-
 const MOCK_BUILDS = [
   { build: '9999999', date: '2024-01-10', label: 'Latest (Current)' },
   { build: '9986585', date: '2023-12-01', label: 'Crack Compatible ⚡' },
@@ -39,120 +26,6 @@ function Toggle({ checked, onChange }) {
 }
 
 // ── Tabs ──────────────────────────────────────────────────
-function CrackTab({ game }) {
-  const [crackInstalled, setCrackInstalled] = useState(game.crack_status === 'cracked');
-  return (
-    <div className="modal-tab-content">
-      <div className="modal-section">
-        <h4 className="modal-section-title">Status</h4>
-        <div className="modal-info-grid">
-          <InfoRow label="DRM" value={game.drm} />
-          <InfoRow label="Crack Version" value={game.crack_ver || '—'} accent />
-          <InfoRow label="Source" value={game.crack_src || '—'} />
-          <InfoRow label="Cracked On" value={game.crack_date || '—'} />
-        </div>
-      </div>
-
-      <div className="modal-section">
-        <h4 className="modal-section-title">Actions</h4>
-        <div className="modal-actions-list">
-          <ActionRow
-            icon={Zap}
-            title={crackInstalled ? 'Crack Installed' : 'Install Crack'}
-            desc={crackInstalled ? 'Click to remove crack' : `Download and apply v${game.crack_ver || 'N/A'}`}
-            active={crackInstalled}
-            color="purple"
-            onClick={() => setCrackInstalled(!crackInstalled)}
-          />
-          <ActionRow
-            icon={RefreshCw}
-            title="Check for Crack Update"
-            desc="Sync with Kraken crack database"
-            color="accent"
-          />
-        </div>
-      </div>
-
-      <div className="modal-section">
-        <h4 className="modal-section-title">Emulator</h4>
-        <div className="modal-toggle-rows">
-          <ToggleRow label="Goldberg Steam Emulator (GSE)" desc="Offline play without Steam" />
-          <ToggleRow label="SteamStub bypass" desc="Removes Steam stub wrapper" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DlcTab({ game }) {
-  const [unlocked, setUnlocked] = useState({ 1: true, 3: true });
-  return (
-    <div className="modal-tab-content">
-      <div className="modal-section">
-        <div className="modal-section-header">
-          <h4 className="modal-section-title">DLC ({MOCK_DLC.length})</h4>
-          <button className="modal-link-btn">Unlock All</button>
-        </div>
-        <div className="modal-toggle-rows">
-          <ToggleRow label="Use SmokeAPI" desc="Automatically unlocks all DLC" defaultOn />
-          <ToggleRow label="Use CreamAPI" desc="Alternative DLC unlocker (Denuvo compat)" />
-        </div>
-      </div>
-      <div className="modal-section">
-        <h4 className="modal-section-title">DLC List</h4>
-        <div className="modal-dlc-list">
-          {MOCK_DLC.map(dlc => (
-            <div key={dlc.id} className="modal-dlc-row">
-              <div className="modal-dlc-info">
-                <span className="modal-dlc-name">{dlc.name}</span>
-                <span className="modal-dlc-size">{dlc.size}</span>
-              </div>
-              <Toggle
-                checked={!!unlocked[dlc.id]}
-                onChange={v => setUnlocked(u => ({ ...u, [dlc.id]: v }))}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SavesTab() {
-  return (
-    <div className="modal-tab-content">
-      <div className="modal-section">
-        <div className="modal-section-header">
-          <h4 className="modal-section-title">Save Files</h4>
-          <button className="modal-link-btn"><Folder size={12} /> Open Folder</button>
-        </div>
-        <div className="modal-saves-list">
-          {MOCK_SAVES.map(s => (
-            <div key={s.id} className="modal-save-row">
-              <div className="modal-save-info">
-                <span className="modal-save-name">{s.name}</span>
-                <span className="modal-save-meta">{s.date} · {s.size}</span>
-              </div>
-              <div className="modal-save-actions">
-                <button className="modal-icon-btn" title="Backup"><Download size={13} /></button>
-                <button className="modal-icon-btn danger" title="Delete"><Trash2 size={13} /></button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="modal-section">
-        <h4 className="modal-section-title">Cloud Backup</h4>
-        <div className="modal-toggle-rows">
-          <ToggleRow label="Auto-backup saves" desc="Saves a copy before each launch" />
-          <ToggleRow label="Sync to local folder" desc="Mirrors saves to a custom path" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function VersionTab({ game, onAutoUpdateChange }) {
   const [selectedBuild, setSelectedBuild] = useState(game.buildid || MOCK_BUILDS[0].build);
   const [autoUpdate, setAutoUpdate] = useState(Boolean(game.auto_update));
@@ -245,27 +118,6 @@ function VersionTab({ game, onAutoUpdateChange }) {
         >
           <Download size={14} /> Downgrade to Build {selectedBuild}
         </button>
-      </div>
-    </div>
-  );
-}
-
-function AchieveTab() {
-  return (
-    <div className="modal-tab-content">
-      <div className="modal-section">
-        <h4 className="modal-section-title">Achievement Unlocker (GSE)</h4>
-        <div className="modal-toggle-rows">
-          <ToggleRow label="Enable GSE Achievement Unlock" desc="Unlocks all achievements locally" />
-          <ToggleRow label="Auto-unlock on launch" desc="Unlocks achievements when game starts" />
-        </div>
-      </div>
-      <div className="modal-section">
-        <h4 className="modal-section-title">Achievements</h4>
-        <div className="modal-achieve-placeholder">
-          <Trophy size={32} opacity={0.2} />
-          <p>Achievement list loads from Steam API when connected.</p>
-        </div>
       </div>
     </div>
   );

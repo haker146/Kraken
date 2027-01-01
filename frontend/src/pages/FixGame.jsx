@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Wrench, Shield, Unlock, Download } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { useAppStore } from '../store/useAppStore';
+import KrakenSelect from '../components/KrakenSelect';
 import './Settings.css';
 
 export default function FixGame() {
@@ -31,11 +32,15 @@ export default function FixGame() {
           ) : (
             <div className="settings-field">
               <label>Game</label>
-              <select value={appId} onChange={e => setAppId(e.target.value)}>
-                {games.map(g => (
-                  <option key={g.app_id} value={g.app_id}>{g.name} ({g.app_id})</option>
-                ))}
-              </select>
+              <KrakenSelect
+                value={String(appId || '')}
+                options={games.map((g) => ({
+                  id: String(g.app_id),
+                  label: g.name,
+                  hint: String(g.app_id),
+                }))}
+                onChange={setAppId}
+              />
             </div>
           )}
           <div className="settings-field">

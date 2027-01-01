@@ -9,6 +9,7 @@
 
 .app-content {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   position: relative;
   z-index: 1;
@@ -35,12 +36,19 @@
   font-size: 13px;
 }
 
+.page-fallback-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .page-fallback-spin {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 3px solid rgba(167, 139, 250, 0.18);
-  border-top-color: #a78bfa;
+  border: 2.5px solid var(--c-surface-3);
+  border-top-color: var(--c-accent);
   animation: page-spin 0.75s linear infinite;
 }
 

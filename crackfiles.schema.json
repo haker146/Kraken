@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/haker146/Kraken/crackfiles.schema.json",
+  "title": "Kraken crackfiles catalog",
+  "description": "Ship-hold crackfiles.json. A JSON array of games. Each fix is a downloadable pack for one Steam build.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/game" },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "numericId": {
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^[0-9]{1,12}$" }
+      ]
+    },
+    "badge": {
+      "type": "string",
+      "enum": [
+        "crack only",
+        "crack",
+        "crackfix",
+        "update",
+        "hotfix",
+        "online-fix",
+        "steamstub",
+        "dlc"
+      ]
+    },
+    "targetHash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative path inside the game folder (Game.exe, steam_api64.dll)."
+        },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "fix": {
+      "type": "object",
+      "required": ["href"],
+      "properties": {
+        "href": { "type": "string", "minLength": 8 },
+        "filename": { "type": "string" },
+        "size": { "type": "string" },
+        "badges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/badge" }
+        },
+        "buildid": { "$ref": "#/$defs/numericId" },
+        "version": { "type": "string" },
+        "password": {
+          "type": "string",
+          "description": "Archive password. Empty = try unlocked, then cs.rin.ru."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["windows", "linux", "macos"]
+        },
+        "target_hashes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/targetHash" },
+          "description": "SHA-256 of the game files this pack is meant to replace. Used to verify crack_for_your_build after unpack."
+        },
+        "verified_at": {
+          "type": "string",
+          "description": "ISO date when a human confirmed this pack on that build."
+        },
+        "source_url": {
+          "type": "string",
+          "description": "Forum/thread URL this pack came from (cs.rin, etc.)."
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "How sure the catalog is that this pack matches buildid. 100 = hashed/verified."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["attachment", "hoster"]
+        },
+        "mirrors": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 8 },
+          "description": "Fallback hosters (pixeldrain/gofile). href stays canonical — prefer cs.rin attachment."
+        }
+      }
+    },
+    "game": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "appid": { "$ref": "#/$defs/numericId" },
+        "app_id": { "$ref": "#/$defs/numericId" },
+        "buildid": { "$ref": "#/$defs/numericId" },
+        "drm": { "type": "string" },
+        "protection": { "type": "string" },
+        "denuvo_removed": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "password": { "type": "string" },
+        "platform": {
+          "type": "string",
+          "enum": ["windows", "linux", "macos"]
+        },
+        "confidence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "source_crack": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "original_download": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "fixes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fix" }
+        }
+      }
+    }
+  }
+}

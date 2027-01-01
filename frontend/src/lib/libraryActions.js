@@ -1,7 +1,20 @@
+export const GAME_ACTION = {
+  MANIFEST: 'manifest',
+  DOWNLOAD_GAME: 'download_game',
+  PLAY: 'play',
+};
+
+export function gamePrimaryAction(game) {
+  if (!game) return GAME_ACTION.MANIFEST;
+  if (game.installed) return GAME_ACTION.PLAY;
+  if (game.manifest_only || game.steamidra_managed || game.in_library) {
+    return GAME_ACTION.DOWNLOAD_GAME;
+  }
+  return GAME_ACTION.MANIFEST;
+}
+
 export function gameNeedsDownload(game) {
-  if (!game) return false;
-  if (game.installed) return false;
-  return Boolean(game.manifest_only || game.steamidra_managed || game.in_library);
+  return gamePrimaryAction(game) === GAME_ACTION.DOWNLOAD_GAME;
 }
 
 export function installViaSteam(appId) {
@@ -11,8 +24,17 @@ export function installViaSteam(appId) {
   else if (window.Bridge?.open_url) window.Bridge.open_url(`steam://install/${id}`);
 }
 
-export function playOrInstall(game) {
+export function playViaSteam(appId) {
+  const id = String(appId || '').trim();
+  if (!id) return;
+  if (window.Bridge?.launch_game) window.Bridge.launch_game(id);
+  else if (window.Bridge?.open_url) window.Bridge.open_url(`steam://run/${id}`);
+}
+
+export function playOrInstall(game, { onDownloadManifest } = {}) {
   if (!game) return;
-  if (gameNeedsDownload(game)) installViaSteam(game.app_id);
-  else if (window.Bridge?.launch_game) window.Bridge.launch_game(String(game.app_id));
+  const action = gamePrimaryAction(game);
+  if (action === GAME_ACTION.DOWNLOAD_GAME) installViaSteam(game.app_id);
+  else if (action === GAME_ACTION.PLAY) playViaSteam(game.app_id);
+  else onDownloadManifest?.(game);
 }

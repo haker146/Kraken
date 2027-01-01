@@ -106,6 +106,38 @@ def _parse_entries(data) -> list[dict]:
                 fix["buildid"] = item_build
             if item_ver:
                 fix["version"] = item_ver
+            pwd = str(item.get("password") or "").strip()
+            if pwd:
+                fix["password"] = pwd
+            plat = str(item.get("platform") or "").strip().lower()
+            if plat:
+                fix["platform"] = plat
+            if item.get("target_hashes"):
+                hashes = []
+                for raw_hash in item.get("target_hashes") or []:
+                    if isinstance(raw_hash, str) and raw_hash.strip():
+                        hashes.append({"path": "", "sha256": raw_hash.strip().lower()})
+                    elif isinstance(raw_hash, dict) and raw_hash.get("sha256"):
+                        hashes.append({
+                            "path": str(raw_hash.get("path") or "").replace("\\", "/"),
+                            "sha256": str(raw_hash.get("sha256")).strip().lower(),
+                        })
+                if hashes:
+                    fix["target_hashes"] = hashes
+            if item.get("verified_at"):
+                fix["verified_at"] = str(item.get("verified_at"))
+            if item.get("source_url"):
+                fix["source_url"] = str(item.get("source_url"))
+            if item.get("confidence") is not None:
+                try:
+                    fix["confidence"] = int(item.get("confidence"))
+                except (TypeError, ValueError):
+                    pass
+            mirrors = [str(m).strip() for m in (item.get("mirrors") or []) if str(m).strip()]
+            if mirrors:
+                fix["mirrors"] = mirrors
+            if item.get("kind"):
+                fix["kind"] = str(item.get("kind"))
             fixes.append(fix)
         drm = str(raw.get("drm") or raw.get("protection") or "").strip()
         notes = str(raw.get("notes") or "").strip()
@@ -116,7 +148,10 @@ def _parse_entries(data) -> list[dict]:
                 re.I,
             )
         )
-        full.append({
+        entry_pwd = str(raw.get("password") or "").strip()
+        entry_plat = str(raw.get("platform") or "").strip().lower()
+        entry_conf = raw.get("confidence")
+        rec = {
             "name": name,
             "name_key": _normalize_name(name),
             "appid": app_id,
@@ -127,7 +162,17 @@ def _parse_entries(data) -> list[dict]:
             "notes": notes,
             "denuvo_removed": denuvo_removed,
             "fixes": fixes,
-        })
+        }
+        if entry_pwd:
+            rec["password"] = entry_pwd
+        if entry_plat:
+            rec["platform"] = entry_plat
+        if entry_conf is not None:
+            try:
+                rec["confidence"] = int(entry_conf)
+            except (TypeError, ValueError):
+                pass
+        full.append(rec)
     return full
 
 
@@ -421,39 +466,96 @@ def has_href_for_build(entry, buildid=None) -> bool:
     return False
 
 
-def extra_drm_still_present(protection: str, crack_status: str = "") -> bool:
-    """True when a non-Steam DRM (Denuvo, EAC, …) is still on the title."""
-    prot = str(protection or "").strip().lower()
-    if not prot or prot in ("steam", "steamworks"):
-        return False
+_ANTI_TAMPER_RE = re.compile(
+    r"denuvo|arxan|digital\.ai|vmprotect|themida|winlicense|enigma|obsidium|"
+    r"securom|safedisc|starforce|solidshield|steamstub|hypervisor",
+    re.I,
+)
+_ANTI_CHEAT_RE = re.compile(r"eac|easy.?anti.?cheat|battleye|nprotect", re.I)
+_LAUNCHER_RE = re.compile(
+    r"ubisoft|uplay|origin|\bea\b|rockstar|social club|epic|eos|battle\.?net|blizzard",
+    re.I,
+)
+
+
+def classify_protection(protection: str, crack_status: str = "") -> dict:
+    """Split anti-tamper / launcher / anti-cheat. EAC is not Denuvo."""
+    prot = str(protection or "").strip()
     status = str(crack_status or "").strip().lower()
     blob = f"{prot} {status}"
-    if "drm-free" in blob or "drm free" in blob:
-        return False
-    if re.search(
+    drm_free = bool(re.search(r"drm-?free|\bnone\b", blob, re.I)) or prot.lower() == "none"
+    denuvo_removed = bool(re.search(
         r"denuvo.{0,48}(removed|stripped|dropped|retired)|"
         r"(?:removed|stripped|dropped|retired).{0,24}denuvo",
         blob,
-    ):
-        rest = re.sub(
-            r"denuvo.{0,48}(removed|stripped|dropped|retired)|"
-            r"(?:removed|stripped|dropped|retired).{0,24}denuvo",
-            " ",
-            blob,
-        )
-        return bool(re.search(
-            r"eac|battleye|ubisoft|uplay|arxan|vmprotect|epic|hypervisor|nprotect",
-            rest,
-        ))
-    if "removed" in status or "stripped" in status:
-        return False
-    return True
+        re.I,
+    ))
+    anti_tamper = []
+    if denuvo_removed:
+        pass
+    elif _ANTI_TAMPER_RE.search(prot):
+        if re.search(r"denuvo", prot, re.I):
+            anti_tamper.append({"id": "denuvo", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"arxan|digital\.ai", prot, re.I):
+            anti_tamper.append({"id": "arxan", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"vmprotect", prot, re.I):
+            anti_tamper.append({"id": "vmprotect", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"steamstub", prot, re.I):
+            anti_tamper.append({"id": "steamstub", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"hypervisor", prot, re.I):
+            anti_tamper.append({"id": "hypervisor", "confidence": 40, "evidence": "catalog/label"})
+    anti_cheat = []
+    if _ANTI_CHEAT_RE.search(prot):
+        if re.search(r"eac|easy.?anti.?cheat", prot, re.I):
+            anti_cheat.append({"id": "eac", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"battleye", prot, re.I):
+            anti_cheat.append({"id": "battleye", "confidence": 40, "evidence": "catalog/label"})
+    launchers = []
+    if _LAUNCHER_RE.search(prot):
+        if re.search(r"ubisoft|uplay", prot, re.I):
+            launchers.append({"id": "ubisoft", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"origin|\bea\b", prot, re.I):
+            launchers.append({"id": "ea", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"rockstar|social club", prot, re.I):
+            launchers.append({"id": "rockstar", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"epic|eos", prot, re.I):
+            launchers.append({"id": "epic", "confidence": 40, "evidence": "catalog/label"})
+        if re.search(r"battle\.?net|blizzard", prot, re.I):
+            launchers.append({"id": "battlenet", "confidence": 40, "evidence": "catalog/label"})
+    extra_tamper = [hit for hit in anti_tamper if (hit or {}).get("id") != "steamstub"]
+    steam_only = (not extra_tamper and not launchers) and (
+        not prot
+        or drm_free
+        or denuvo_removed
+        or bool(re.search(r"steam", prot, re.I))
+        or bool(re.match(r"^(tbd|tba|n/?a|unknown)$", prot, re.I))
+    )
+    return {
+        "anti_tamper": anti_tamper,
+        "anti_cheat": anti_cheat,
+        "launchers": launchers,
+        "drm_free": drm_free and not anti_tamper,
+        "denuvo_removed": denuvo_removed,
+        "steam_only": steam_only,
+    }
+
+
+def extra_drm_still_present(protection: str, crack_status: str = "") -> bool:
+    """True when anti-tamper DRM still blocks a scene-free launch.
+
+    Anti-cheat (EAC / BattlEye) is not treated as Denuvo — single-player may still run.
+    """
+    info = classify_protection(protection, crack_status)
+    if info.get("drm_free") or info.get("denuvo_removed"):
+        return bool(info.get("anti_tamper"))
+    return bool(info.get("anti_tamper") or info.get("launchers"))
 
 
 def denuvo_still_present(protection: str, crack_status: str = "") -> bool:
-    return "denuvo" in str(protection or "").lower() and extra_drm_still_present(
-        protection, crack_status
-    )
+    info = classify_protection(protection, crack_status)
+    if info.get("denuvo_removed"):
+        return False
+    return any((hit or {}).get("id") == "denuvo" for hit in info.get("anti_tamper") or [])
 
 
 def attach_store_fields(game: dict) -> None:

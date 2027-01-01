@@ -6,13 +6,11 @@ import {
   XCircle,
   RefreshCw,
   Download,
-  Shield,
   ShieldAlert,
   Folder,
   Trash2,
   X,
   Lock,
-  ExternalLink
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import './LumaCoreModal.css';
@@ -182,7 +180,6 @@ export default function LumaCoreModal({ isOpen, onClose, onInstalled }) {
   if (!isOpen) return null;
 
   const isInstalled = !!versionInfo.installed;
-  const isUpToDate = isInstalled && versionInfo.installed === versionInfo.latest;
 
   return (
     <AnimatePresence>

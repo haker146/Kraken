@@ -1,5 +1,19 @@
 import { create } from 'zustand';
-import { normalizeUiTheme } from '../lib/theme';
+import { applyLiteMode, normalizeUiTheme, readStoredLiteMode } from '../lib/theme';
+import { persistLang, readStoredLang } from '../lib/i18n';
+
+const readPref = (key, fallback) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v;
+  } catch {
+    return fallback;
+  }
+};
+
+const writePref = (key, val) => {
+  try { localStorage.setItem(key, String(val)); } catch { /* ignore */ }
+};
 
 const steamCover = (appId) =>
   `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
@@ -12,8 +26,16 @@ export function mapLibraryGames(rawGames, prevGames = []) {
     return {
       app_id,
       name: g.name || `App ${g.app_id}`,
-      crack_status: g.crack_status || (g.cracked ? 'cracked' : 'clean'),
-      drm: g.drm || 'Unknown',
+      crack_status: g.crack_status || g.badge || (g.playable_now ? 'unlocked' : (g.cracked ? 'cracked' : 'clean')),
+      drm: g.drm || g.protection || 'Unknown',
+      badge: g.badge || '',
+      playable_now: Boolean(g.playable_now),
+      scene_release_exists: Boolean(g.scene_release_exists || g.cracked),
+      crack_for_your_build: Boolean(g.crack_for_your_build),
+      crack_applied: Boolean(g.crack_applied),
+      crack_verified: Boolean(g.crack_verified),
+      crack_stale: Boolean(g.crack_stale),
+      denuvo_removed: Boolean(g.denuvo_removed),
       crack_ver: g.crack_ver || null,
       crack_src: g.crack_src || null,
       crack_date: g.crack_date || null,
@@ -109,6 +131,25 @@ export const useAppStore = create((set, get) => ({
     delete t[id];
     return { tasks: t };
   }),
+  manifestJobs: {},
+  patchManifestJob: (appId, data) => {
+    const id = String(appId || '');
+    if (!id || !data) return;
+    set((s) => {
+      const prev = s.manifestJobs[id] || {
+        app_id: id, progress: 0, status: '', log: [], active: false, error: false,
+      };
+      const next = { ...prev, ...data, app_id: id };
+      const status = String(next.status || '').trim();
+      const log = Array.isArray(prev.log) ? prev.log : [];
+      if (status && log[log.length - 1] !== status) {
+        next.log = [...log, status].slice(-4);
+      } else {
+        next.log = log;
+      }
+      return { manifestJobs: { ...s.manifestJobs, [id]: next } };
+    });
+  },
 
   // Steam status
   steamStatus: { connected: false, path: '', label: 'Steam…' },
@@ -127,9 +168,50 @@ export const useAppStore = create((set, get) => ({
   uiTheme: 'default',
   setUiTheme: (theme) => set({ uiTheme: normalizeUiTheme(theme) }),
 
+  // Language, Lite Mode, Layout & Persisted View Preferences
+  lang: readStoredLang(),
+  setLang: (value) => set({ lang: persistLang(value) }),
+
+  liteMode: readStoredLiteMode(),
+  setLiteMode: (enabled) => set({ liteMode: applyLiteMode(enabled) }),
+
+  sidebarCollapsed: readPref('kraken_sidebar_collapsed', '0') === '1',
+  setSidebarCollapsed: (collapsed) => {
+    const next = Boolean(collapsed);
+    writePref('kraken_sidebar_collapsed', next ? '1' : '0');
+    set({ sidebarCollapsed: next });
+  },
+  toggleSidebar: () => {
+    const next = !get().sidebarCollapsed;
+    writePref('kraken_sidebar_collapsed', next ? '1' : '0');
+    set({ sidebarCollapsed: next });
+  },
+
+  libraryView: readPref('kraken_lib_view', 'grid') === 'list' ? 'list' : 'grid',
+  setLibraryView: (view) => {
+    const next = view === 'list' ? 'list' : 'grid';
+    writePref('kraken_lib_view', next);
+    set({ libraryView: next });
+  },
+
+  libraryFilter: readPref('kraken_lib_filter', 'all'),
+  setLibraryFilter: (filter) => {
+    const next = String(filter || 'all');
+    writePref('kraken_lib_filter', next);
+    set({ libraryFilter: next });
+  },
+
+  storeSort: readPref('kraken_store_sort', 'all'),
+  setStoreSort: (sort) => {
+    const next = String(sort || 'all');
+    writePref('kraken_store_sort', next);
+    set({ storeSort: next });
+  },
+
   gameCtx: null,
   settingsGame: null,
   favorites: [],
+  watchlist: [],
   openGameCtx: (e, game) => {
     if (!e || !game) return;
     e.preventDefault();
@@ -166,6 +248,38 @@ export const useAppStore = create((set, get) => ({
     set({ favorites: next });
     try { window.Bridge?.set_kraken_favorite?.(id, !has); } catch { /* ignore */ }
   },
+  setWatchlist: (items) => set({
+    watchlist: (items || []).map((item) => (
+      typeof item === 'object'
+        ? { app_id: String(item.app_id || item.appid || ''), name: item.name || '' }
+        : { app_id: String(item), name: '' }
+    )).filter((item) => item.app_id),
+  }),
+  toggleWatch: (appId, name = '') => {
+    const id = String(appId || '');
+    if (!id) return;
+    const items = get().watchlist || [];
+    const has = items.some((item) => String(item.app_id) === id);
+    const next = has
+      ? items.filter((item) => String(item.app_id) !== id)
+      : [{ app_id: id, name: String(name || '') }, ...items];
+    set({ watchlist: next });
+    try { window.Bridge?.set_kraken_watch?.(id, !has, String(name || '')); } catch { /* ignore */ }
+  },
+
+  assistantChat: { messages: [], appId: '', name: '' },
+  pushAssistantChat: (msg) => set((s) => {
+    const prev = s.assistantChat || { messages: [], appId: '', name: '' };
+    const nextMsg = { ...msg, id: msg.id || `${Date.now()}-${Math.random().toString(16).slice(2)}` };
+    return {
+      assistantChat: {
+        messages: [...(prev.messages || []), nextMsg].slice(-80),
+        appId: String(nextMsg.app_id || prev.appId || ''),
+        name: nextMsg.name || prev.name || '',
+      },
+    };
+  }),
+  clearAssistantChat: () => set({ assistantChat: { messages: [], appId: '', name: '' } }),
 
   // Notifications
   notifications: [],

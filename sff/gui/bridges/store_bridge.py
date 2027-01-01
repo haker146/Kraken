@@ -1044,7 +1044,7 @@ def _unix_release_label(epoch) -> str:
     if value <= 0:
         return ""
     try:
-        return _time.strftime("%d %b %Y", _time.gmtime(value)).lstrip("0")
+        return _time.strftime("%d.%m.%Y", _time.gmtime(value))
     except Exception:
         return ""
 
@@ -1074,11 +1074,11 @@ def _fetch_steam_catalog_items(app_ids):
         try:
             payload = {
                 "ids": [{"appid": aid} for aid in chunk],
-                "context": {"language": "english", "country_code": "US"},
+                "context": {"language": "polish", "country_code": "PL"},
                 "data_request": {
                     "include_assets": True,
                     "include_release": True,
-                    "include_screenshots": True,
+                    "include_screenshots": False,
                     "include_reviews": True,
                     "include_basic_info": True,
                     "include_tag_count": 8,
@@ -1100,9 +1100,19 @@ def _fetch_steam_catalog_items(app_ids):
                 header = _asset_url(fmt, assets.get("header") or "header.jpg", aid)
                 capsule = _asset_url(
                     fmt,
-                    assets.get("main_capsule") or assets.get("small_capsule") or "",
+                    assets.get("main_capsule")
+                    or assets.get("hero_capsule")
+                    or assets.get("small_capsule")
+                    or "",
                     aid,
                 ) or header
+                cover = _asset_url(
+                    fmt,
+                    assets.get("library_capsule")
+                    or assets.get("library_capsule_2x")
+                    or "",
+                    aid,
+                )
                 basic = item.get("basic_info") or {}
                 developers = [
                     str(d.get("name"))
@@ -1147,6 +1157,7 @@ def _fetch_steam_catalog_items(app_ids):
                     "review_count": int(reviews.get("review_count") or 0),
                     "header_image": header,
                     "capsule_url": capsule,
+                    "cover_url": cover,
                     "screenshot_thumbs": thumbs,
                     "catalog_tags": tag_names,
                 }
@@ -1155,10 +1166,82 @@ def _fetch_steam_catalog_items(app_ids):
     return out
 
 
+def _annotate_catalog_pack(rows):
+    try:
+        from sff.network.crack_catalog import get_entries, prefetch
+        from sff.game.watchlist import catalog_pack_fields
+        if not get_entries():
+            prefetch()
+    except Exception:
+        try:
+            from sff.game.watchlist import catalog_pack_fields
+        except Exception:
+            return rows
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        extra = catalog_pack_fields(
+            row.get("app_id") or row.get("appid"),
+            row.get("name") or "",
+        )
+        row["catalog_pack"] = bool(extra.get("catalog_pack"))
+        bid = str(extra.get("crack_buildid") or "").strip()
+        if bid:
+            row["crack_buildid"] = bid
+        if row["catalog_pack"]:
+            row["scene_release_exists"] = True
+            if not row.get("crack_status"):
+                row["crack_status"] = "Cracked"
+    return rows
+
+
+_STEAM_CATALOG_ROW_CACHE: "_OrderedDict[int, tuple]" = _OrderedDict()
+_STEAM_CATALOG_ROW_CACHE_MAX = 400
+_STEAM_CATALOG_ROW_TTL = 6 * 3600
+
+
+def _catalog_items_cached(app_ids):
+    now = _time.time()
+    hit = {}
+    missing = []
+    seen = set()
+    for raw in app_ids or []:
+        try:
+            aid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if aid <= 0 or aid in seen:
+            continue
+        seen.add(aid)
+        row = _STEAM_CATALOG_ROW_CACHE.get(aid)
+        if row and now - row[0] < _STEAM_CATALOG_ROW_TTL:
+            hit[aid] = row[1]
+            _STEAM_CATALOG_ROW_CACHE.move_to_end(aid)
+        else:
+            missing.append(aid)
+    if missing:
+        try:
+            fetched = _fetch_steam_catalog_items(missing) or {}
+        except Exception as exc:
+            logger.debug("store catalog batch failed: %s", exc)
+            fetched = {}
+        for aid, meta in fetched.items():
+            try:
+                key = int(aid)
+            except (TypeError, ValueError):
+                continue
+            _STEAM_CATALOG_ROW_CACHE[key] = (now, meta)
+            hit[key] = meta
+        while len(_STEAM_CATALOG_ROW_CACHE) > _STEAM_CATALOG_ROW_CACHE_MAX:
+            _STEAM_CATALOG_ROW_CACHE.popitem(last=False)
+    return hit
+
+
 def _enrich_store_rows(games):
-    """Normalize store-row fields. Steam/isitcracked details load in Game Hub."""
+    """Normalize store-row fields and attach Steam featured-row metadata."""
     if not games:
         return games
+    catalog = _catalog_items_cached(g.get("app_id") for g in games)
     for game in games:
         drm = game.get("drm")
         if isinstance(drm, (list, tuple)):
@@ -1173,7 +1256,175 @@ def _enrich_store_rows(games):
         if not game.get("crack_status") and game.get("crack_buildid"):
             game["crack_status"] = "Cracked"
         game["status_key"] = str(game.get("status_key") or game.get("crack_status") or "").lower()
+        try:
+            aid = int(game.get("app_id") or 0)
+        except (TypeError, ValueError):
+            aid = 0
+        meta = catalog.get(aid) or {}
+        if meta.get("short_description") and not game.get("short_description"):
+            game["short_description"] = meta["short_description"]
+        if meta.get("developers") and not game.get("developers"):
+            game["developers"] = meta["developers"]
+        if meta.get("publishers") and not game.get("publishers"):
+            game["publishers"] = meta["publishers"]
+        if meta.get("release_date") and not game.get("release_date"):
+            game["release_date"] = meta["release_date"]
+        if meta.get("review_label"):
+            game["review_label"] = meta["review_label"]
+            game["review_percent"] = meta.get("review_percent") or 0
+            game["review_count"] = meta.get("review_count") or 0
+        if meta.get("catalog_tags") and not game.get("tags"):
+            game["tags"] = meta["catalog_tags"]
+        if meta.get("cover_url"):
+            game["cover_url"] = meta["cover_url"]
+        current_art = str(game.get("image_url") or "")
+        hashed_art = bool(re.search(r"/apps/\d+/[0-9a-f]{12,}/", current_art, re.I))
+        low_res = bool(re.search(
+            r"capsule_sm_120|capsule_231x87|capsule_184x69|capsule_177x101",
+            current_art,
+            re.I,
+        ))
+        # Newer Steam titles only publish hashed artwork. Keep a hashed 16:9
+        # capsule when we have one; never leave the row on an unhashed
+        # /capsule_616x353.jpg that 404s (MW4, FC 27, Forza Horizon 6, …).
+        if meta.get("capsule_url") and (not hashed_art or low_res):
+            game["image_url"] = meta["capsule_url"]
+        elif meta.get("header_image") and not hashed_art:
+            game["image_url"] = meta["header_image"]
+    _annotate_catalog_pack(games)
     return games
+
+
+_re_denuvo = re.compile(r"denuvo", re.I)
+
+
+def _crack_shelves(limit=12):
+    """Recently packed titles + Denuvo titles still waiting for a pack."""
+    recent, waiting = [], []
+    seen_r, seen_w = set(), set()
+    try:
+        from sff.network.crack_catalog import get_entries
+        entries = list(get_entries() or [])
+    except Exception:
+        entries = []
+    if not entries:
+        try:
+            from sff.network.crack_catalog import prefetch
+            prefetch()
+            from sff.network.crack_catalog import get_entries as _again
+            entries = list(_again() or [])
+        except Exception:
+            entries = []
+    for entry in reversed(entries):
+        aid = str((entry or {}).get("appid") or "").strip()
+        name = str((entry or {}).get("name") or "").strip()
+        if not aid.isdigit() or not name:
+            continue
+        has_pack = any((fix or {}).get("href") for fix in ((entry or {}).get("fixes") or []))
+        drm = str((entry or {}).get("drm") or "")
+        denuvo = bool(_re_denuvo.search(drm)) and not (entry or {}).get("denuvo_removed")
+        row = {
+            "app_id": int(aid),
+            "name": name,
+            "drm": drm or "Unknown",
+            "protection": drm,
+            "catalog_pack": has_pack,
+            "crack_status": "Cracked" if has_pack else "",
+            "image_url": (
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"
+                f"{aid}/capsule_616x353.jpg"
+            ),
+        }
+        if has_pack and aid not in seen_r and len(recent) < limit:
+            seen_r.add(aid)
+            recent.append(row)
+        if denuvo and not has_pack and aid not in seen_w and len(waiting) < limit:
+            seen_w.add(aid)
+            waiting.append(row)
+        if len(recent) >= limit and len(waiting) >= limit:
+            break
+    return recent, waiting
+
+
+def _steam_featured_rows(limit=10):
+    """Steam store featured/specials/top-sellers — not recently-updated catalog junk."""
+    from sff.core.hero_fetcher import peek_home_feed, fetch_home_feed
+
+    feed = peek_home_feed() or {}
+    buckets = []
+    for key in ("featured", "specials", "top_sellers", "new_releases", "recommended"):
+        buckets.extend(feed.get(key) or [])
+    if len([r for r in buckets if (r or {}).get("app_id") and (r or {}).get("name")]) < 4:
+        try:
+            feed = fetch_home_feed() or feed
+        except Exception:
+            pass
+        buckets = []
+        for key in ("featured", "specials", "top_sellers", "new_releases", "recommended"):
+            buckets.extend(feed.get(key) or [])
+
+    out, seen = [], set()
+    for row in buckets:
+        aid = str((row or {}).get("app_id") or "").strip()
+        name = str((row or {}).get("name") or "").strip()
+        if not aid.isdigit() or not name or aid in seen:
+            continue
+        seen.add(aid)
+        item = {
+            "app_id": int(aid),
+            "name": name,
+            "image_url": (row or {}).get("image_url") or (
+                "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"
+                f"{aid}/capsule_616x353.jpg"
+            ),
+        }
+        if (row or {}).get("cover_url"):
+            item["cover_url"] = row["cover_url"]
+        if (row or {}).get("hero_url"):
+            item["hero_url"] = row["hero_url"]
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _bridge_get_store_front(bridge):
+    def _do():
+        games = _steam_featured_rows(12)
+        if not games:
+            block_nsfw = _store_blocks_nsfw()
+            featured = browse_games_json(
+                offset=0,
+                per_page=10,
+                sort_by="updated",
+                block_nsfw=block_nsfw,
+            )
+            games = featured.get("games") or []
+        recent, waiting = _crack_shelves(12)
+        _enrich_store_rows(games)
+        _enrich_store_rows(recent)
+        _enrich_store_rows(waiting)
+        return {
+            "featured": games,
+            "recently_cracked": recent,
+            "waiting": waiting,
+        }
+
+    def _on_done(data):
+        payload = data if isinstance(data, dict) else {}
+        payload["task"] = "store_front"
+        bridge.task_finished.emit(json.dumps(payload))
+
+    def _on_error(message):
+        bridge.task_finished.emit(json.dumps({
+            "task": "store_front",
+            "featured": [],
+            "recently_cracked": [],
+            "waiting": [],
+            "error": str(message or "Store front failed"),
+        }))
+
+    bridge._run_async(_do, on_done=_on_done, on_error=_on_error)
 
 
 def _finalize_store_result(result, request_id=''):
@@ -1237,7 +1488,7 @@ def _bridge_search_games(bridge, query, offset, per_page, sort_by='updated', tag
     source='hubcap' so the UI can label them. When Steam returns
     nothing, Hubcap becomes the primary result set.
 
-    When tag is set with no query, uses games.json tag search instead.
+    When tag is set with no query, uses Steam search/results browse (tag id + filter).
     """
     # Search/filter clicks can arrive faster than the Steam/Hubcap request can
     # finish. Keep one worker in flight and retain only the newest intent;
@@ -1259,30 +1510,28 @@ def _bridge_search_games(bridge, query, offset, per_page, sort_by='updated', tag
                 "has_fallback_data": has_fallback_data(),
             }
 
-        # When filtering by tag with no text query, use games.json tag search
-        if tag and not query:
-            result = search_games_by_tag(tag, 0, min(80, max(50, int(per_page or 20) * 3)))
-            rows = result.get("games", [])
+        # Tag / sort browse uses Steam search (official tag ids), not games.json.
+        if not query:
+            from sff.network.steam_store import search_store_browse
+            browse = search_store_browse(
+                tag=tag,
+                start=offset,
+                count=per_page,
+                sort_key=sort_by or "all",
+            )
+            rows = browse.get("games") or []
             if block_nsfw:
                 rows = _filter_store_nsfw_rows(rows)
-            result["total"] = len(rows)
-            result["games"] = rows[offset:offset + per_page]
-            result['has_hubcap'] = False
-            return _finalize_store_result(result, request_id)
-
-        # The unfiltered landing page must be instant and offline-first.
-        # Building IStoreService's full ~190k app list here used to hold the
-        # Store on its loading state for 30+ seconds on every cold launch.
-        if not query:
-            result = browse_games_json(
-                offset=offset,
-                per_page=per_page,
-                sort_by=sort_by or 'updated',
-                block_nsfw=block_nsfw,
-            )
-            result.pop('fallback', None)
-            result['has_hubcap'] = bool(getattr(bridge, '_store_client', None)) and not bridge._hubcap_unavailable
-            result['has_fallback_data'] = has_fallback_data()
+            if not rows and not tag:
+                featured = _steam_featured_rows(max(12, int(per_page or 12)))
+                rows = featured[offset:offset + per_page] if featured else []
+                browse["total"] = max(len(featured), int(browse.get("total") or 0))
+            result = {
+                "games": rows,
+                "total": int(browse.get("total") or len(rows)),
+                "has_hubcap": False,
+                "has_fallback_data": False,
+            }
             return _finalize_store_result(result, request_id)
 
         # Steam catalog is always the primary source.
@@ -2132,6 +2381,23 @@ def _bridge_suggest_store_games(bridge, query):
                 if len(rows) >= 6:
                     break
 
+    try:
+        catalog = _catalog_items_cached(row["app_id"] for row in rows)
+        for row in rows:
+            try:
+                meta = catalog.get(int(row["app_id"])) or {}
+            except (TypeError, ValueError):
+                meta = {}
+            if meta.get("capsule_url"):
+                row["capsule_url"] = meta["capsule_url"]
+            elif meta.get("header_image"):
+                row["capsule_url"] = meta["header_image"]
+            if meta.get("cover_url"):
+                row["cover_url"] = meta["cover_url"]
+    except Exception:
+        pass
+
+    _annotate_catalog_pack(rows)
     return json.dumps(rows[:6])
 
 
@@ -2274,6 +2540,7 @@ def _bridge_get_store_game_details(bridge, app_id, language=""):
             "screenshots": details.get("screenshots") or [],
             "screenshot_thumbs": details.get("screenshot_thumbs") or [],
             "header_image": details.get("header_image") or info.get("header_image") or header,
+            "logo_url": details.get("logo_url") or "",
             "background": details.get("background") or "",
             "website": details.get("website") or "",
             "trailer": trailer_urls[0] if trailer_urls else (details.get("trailer") or ""),
@@ -2304,6 +2571,14 @@ def _bridge_get_store_game_details(bridge, app_id, language=""):
             ))
         except Exception:
             pass
+        if not payload.get("logo_url"):
+            try:
+                from sff.core.hero_fetcher import _store_art_map
+                found = (_store_art_map([app_id]) or {}).get(str(app_id)) or {}
+                if found.get("logo"):
+                    payload["logo_url"] = found["logo"]
+            except Exception:
+                pass
         return payload
 
     def _ok(payload):
@@ -2325,6 +2600,14 @@ def _bridge_get_store_game_details(bridge, app_id, language=""):
             protection = str(
                 crack.get("protection") or (payload or {}).get("protection") or ""
             ).strip()
+            try:
+                from sff.network.protection_taxonomy import clean_protection_text, is_placeholder
+                protection = clean_protection_text(protection)
+                if is_placeholder(protection):
+                    protection = ""
+            except Exception:
+                if protection.lower() in ("tbd", "tba", "n/a", "unknown"):
+                    protection = ""
             from sff.network.crack_catalog import catalog_fields
             extra = {
                 "app_id": app_id,
@@ -2475,6 +2758,16 @@ def _bridge_get_kraken_favorites(bridge):
     from sff.core.storage.settings import get_setting
     from sff.core.structs import Settings
     return json.dumps(_json_id_list(get_setting(Settings.KRAKEN_FAVORITES) or "[]"))
+
+
+def _bridge_get_kraken_watchlist(bridge):
+    from sff.game.watchlist import load_items
+    return json.dumps(load_items())
+
+
+def _bridge_set_kraken_watch(bridge, app_id, enabled, game_name=""):
+    from sff.game.watchlist import set_watch
+    return json.dumps(set_watch(app_id, game_name, bool(enabled)))
 
 
 def _bridge_set_kraken_favorite(bridge, app_id, enabled):

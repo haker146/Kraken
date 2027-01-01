@@ -36,21 +36,13 @@ def get_crackfiles_path() -> Path:
 
 
 def get_cookie_file_path() -> Path:
-    p = Path(COOKIE_FILE)
-    if p.is_file():
-        return p.resolve()
-    from sff.core.utils import root_folder
-    return (root_folder(outside_internal=True) / COOKIE_FILE).resolve()
+    from sff.network.cs_rin_session import cookie_path
+    return cookie_path()
 
 
 def load_cookie() -> str:
-    path = get_cookie_file_path()
-    if path.is_file():
-        try:
-            return path.read_text(encoding="utf-8").strip()
-        except Exception:
-            pass
-    return os.environ.get("CSRIN_COOKIE", "")
+    from sff.network.cs_rin_session import load_cookie as _load
+    return _load()
 
 
 class CSRinExplorer:
@@ -71,12 +63,12 @@ class CSRinExplorer:
             "msg": f"Zalogowano jako user ID: {user_id}" if is_logged else "Cookie wygasło lub niezalogowany.",
         }
 
-    def search_topic(self, game_name: str) -> Optional[Dict[str, str]]:
-        topics = self.client.search_topics(game_name)
-        return pick_topic(topics, game_name)
+    def search_topic(self, game_name: str, app_id: str = "") -> Optional[Dict[str, str]]:
+        topics = self.client.search_topics(game_name, app_id=app_id)
+        return pick_topic(topics, game_name, app_id=app_id)
 
-    def extract_crack_only(self, topic_url: str) -> Dict[str, Any]:
-        return self.client.harvest_topic_url(topic_url)
+    def extract_crack_only(self, topic_url: str, build_hint: str = "") -> Dict[str, Any]:
+        return self.client.harvest_topic_url(topic_url, build_hint=build_hint)
 
 
 class CrackFilesRepository:
@@ -385,13 +377,13 @@ def execute_dev_command(raw_cmd: str) -> Dict[str, Any]:
     if action == "cookie":
         if not arg:
             return {"status": "error", "output": "Błąd: Podaj ciąg ciasteczka. Np.: cookie csrinru_phpbb3_u=...;"}
-        cpath = get_cookie_file_path()
         try:
-            cpath.write_text(arg, encoding="utf-8")
-            test = CSRinExplorer(cookie=arg).test_session()
+            from sff.network.cs_rin_session import save_cookie, test_saved_session
+            cpath = save_cookie(arg)
+            test = test_saved_session(arg)
             return {
-                "status": "ok" if test["ok"] else "warning",
-                "output": f"Ciasteczko zapisane w {cpath.name}.\nWynik weryfikacji: {test['msg']}",
+                "status": "ok" if test.get("ok") else "warning",
+                "output": f"Ciasteczko zapisane w {cpath.name}.\nWynik weryfikacji: {test.get('msg')}",
             }
         except Exception as e:
             return {"status": "error", "output": f"Błąd zapisu pliku cookie: {e}"}
@@ -412,7 +404,7 @@ def execute_dev_command(raw_cmd: str) -> Dict[str, Any]:
             return {"status": "info", "output": "\n".join(output_lines)}
 
         output_lines.append("[FORUM] Szukam wątku crack-only / patch...")
-        topic = explorer.search_topic(game_name)
+        topic = explorer.search_topic(game_name, app_id=str(appid or ""))
         if not topic:
             if explorer.client.last_error == "security-check":
                 return {
@@ -426,7 +418,10 @@ def execute_dev_command(raw_cmd: str) -> Dict[str, Any]:
 
         output_lines.append(f"[FORUM] Znaleziono wątek: {topic['title']}")
         output_lines.append("[CRAWL] Ostatnie strony + wyszukiwanie w wątku (bez zrzutu CSF z OP)...")
-        res = explorer.extract_crack_only(topic["url"])
+        res = explorer.extract_crack_only(
+            topic["url"],
+            build_hint=str((entry or {}).get("buildid") or ""),
+        )
 
         if res.get("error"):
             return {"status": "error", "output": "\n".join(output_lines) + f"\n[ERROR] {res['error']}"}

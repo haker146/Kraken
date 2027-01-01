@@ -37,6 +37,7 @@ function indexCrackfiles(list, seed = {}) {
       || null;
     const rec = {
       name,
+      scene_release_exists: Boolean(href),
       cracked: Boolean(href),
       required_build: requiredBuild,
       crack_url: href || null,

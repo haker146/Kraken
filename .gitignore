@@ -2,6 +2,12 @@
 crackfiles.json
 cs_rin_cookie.txt
 cracks/
+crack_backups/
+crack_state.json
+crack_resolver_cache.json
+crackwatch_cache/
+pcgw_cache/
+home_feed.json
 
 # Sensitive data (paths, passwords, local output)
 cursor.md

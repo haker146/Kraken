@@ -25,6 +25,7 @@ export default function ToastHost() {
           title: data.title || 'Kraken',
           message: data.message,
           kind: data.kind || 'info',
+          app_id: data.app_id || '',
         });
       } catch { /* ignore */ }
     });
@@ -54,7 +55,19 @@ export default function ToastHost() {
               transition={{ duration: 0.18 }}
             >
               <Icon size={16} className="toast-icon" />
-              <div className="toast-body">
+              <div
+                className={`toast-body ${n.app_id ? 'is-link' : ''}`}
+                onClick={() => {
+                  if (!n.app_id) return;
+                  useAppStore.getState().setActiveGame({
+                    app_id: String(n.app_id),
+                    name: n.title || `App ${n.app_id}`,
+                  });
+                  useAppStore.getState().setHubBackPage('library');
+                  useAppStore.getState().setActivePage('game-hub');
+                  dismissNotification(n.id);
+                }}
+              >
                 <div className="toast-title">{n.title}</div>
                 <div className="toast-msg">{n.message}</div>
               </div>

@@ -1,48 +1,54 @@
 export const UI_THEMES = [
   {
     id: 'default',
-    name: 'Kraken',
-    blurb: 'Abyssal glass like Home — cyan and violet, with a kraken wrapping a ship.',
+    name: 'Deep Obsidian',
+    blurb: 'Neutralny grafit, jeden cyjanowy akcent, cienkie ramki 1px — czysty, szybki i czytelny.',
     appId: null,
-    fx: ['kraken', 'bubbles', 'caustics'],
-    swatch: 'linear-gradient(135deg, #38bdf8 0%, #0b1224 48%, #a78bfa 100%)',
+    fx: [],
+    swatch: 'linear-gradient(135deg, #090c12 0%, #171f2c 55%, #38bdf8 100%)',
+    colors: { bg: '#090c12', accent: '#38bdf8', secondary: '#171f2c' },
   },
   {
     id: 'hogwarts',
     name: 'Hogwarts Legacy',
-    blurb: 'Gold and burgundy glass, castle mist and floating embers.',
+    blurb: 'Burgund, złoto i łagodna atmosfera zamku.',
     appId: '990080',
     fx: ['embers', 'mist'],
     swatch: 'linear-gradient(135deg, #d4af37 0%, #3b1418 45%, #7b2d3b 100%)',
+    colors: { bg: '#14080a', accent: '#d4af37', secondary: '#7b2d3b' },
   },
   {
     id: 'cyberpunk',
     name: 'Cyberpunk 2077',
-    blurb: 'Night City yellow and cyan, rain and scanlines over a blurred hero.',
+    blurb: 'Wyrazisty kontrast: neonowy żółty + cyjan, deszcz i scanlines.',
     appId: '1091500',
-    fx: ['rain', 'scanlines', 'grain'],
-    swatch: 'linear-gradient(135deg, #fcee0a 0%, #0a0a0d 46%, #00f0ff 100%)',
+    fx: ['rain', 'scanlines', 'chroma'],
+    swatch: 'linear-gradient(135deg, #fcee0a 0%, #050508 46%, #00f0ff 100%)',
+    colors: { bg: '#050508', accent: '#fcee0a', secondary: '#00f0ff' },
   },
   {
     id: 'rdr2',
     name: 'Red Dead Redemption 2',
-    blurb: 'Sunset dust, film grain and a western wash.',
+    blurb: 'Ciemna sepia westernu z subtelnym ziarnem filmu.',
     appId: '1174180',
-    fx: ['dust', 'grain', 'godrays'],
-    swatch: 'linear-gradient(135deg, #e8b86d 0%, #2a140c 48%, #8b3a1f 100%)',
+    fx: ['dust', 'grain'],
+    swatch: 'linear-gradient(135deg, #d4893a 0%, #1a0e08 48%, #8b3a1f 100%)',
+    colors: { bg: '#1a0e08', accent: '#d4893a', secondary: '#8b3a1f' },
   },
   {
     id: 'indiana',
     name: 'Indiana Jones and the Great Circle',
-    blurb: 'Temple gold and leather, god rays through drifting sand.',
+    blurb: 'Piaskowiec i rdza, ciepłe akcenty oraz delikatne światło.',
     appId: '2677660',
-    fx: ['dust', 'godrays', 'grain'],
-    swatch: 'linear-gradient(135deg, #e0c068 0%, #2a1810 46%, #8b3a2a 100%)',
+    fx: ['sand', 'godrays'],
+    swatch: 'linear-gradient(135deg, #c45c26 0%, #1c140c 46%, #c4a574 100%)',
+    colors: { bg: '#1c140c', accent: '#c45c26', secondary: '#c4a574' },
   },
 ];
 
 export const DEFAULT_UI_THEME = 'default';
 const STORAGE_KEY = 'kraken_ui_theme';
+const LITE_STORAGE_KEY = 'kraken_lite_mode';
 const THEME_IDS = new Set(UI_THEMES.map((t) => t.id));
 
 export function getUiTheme(id) {
@@ -68,6 +74,25 @@ export function applyUiTheme(value) {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch { /* ignore */ }
   return theme;
+}
+
+export function readStoredLiteMode() {
+  try {
+    const raw = localStorage.getItem(LITE_STORAGE_KEY);
+    if (raw === null) return true; // default on for crisp QtWebEngine performance
+    return raw === '1' || raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function applyLiteMode(enabled) {
+  const flag = Boolean(enabled);
+  document.documentElement.setAttribute('data-lite', flag ? 'true' : 'false');
+  try {
+    localStorage.setItem(LITE_STORAGE_KEY, flag ? '1' : '0');
+  } catch { /* ignore */ }
+  return flag;
 }
 
 export function themeBackdropUrls(appId) {

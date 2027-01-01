@@ -22,6 +22,8 @@ const SYNC_SLOTS = new Set([
   'get_catalog_status',
   'get_kraken_favorites',
   'set_kraken_favorite',
+  'get_kraken_watchlist',
+  'set_kraken_watch',
   'suggest_store_games',
   'get_app_summaries',
   'get_all_settings',
@@ -30,6 +32,7 @@ const SYNC_SLOTS = new Set([
   'set_setting',
   'get_secret_setting',
   'set_secret_setting',
+  'list_gemini_models',
   'get_platform',
   'get_app_version',
   'get_bundled_tool_path',
@@ -45,12 +48,27 @@ const SYNC_SLOTS = new Set([
   'app_update_check',
   'get_game_auto_update',
   'set_game_auto_update',
+  'get_game_unlock_mode',
+  'get_lua_dlc_state',
   'run_autochecker',
   'get_recent_logs',
   'get_log_file_path',
   'clear_logs',
   'get_crack_info',
   'get_unlock_recipe',
+  'gdrive_status',
+  'get_save_sync_state',
+  'set_game_save_sync',
+  'detect_game_saves',
+  'dismiss_save_restore',
+  'get_custom_save_paths',
+  'set_custom_save_path',
+  'pin_crack_build',
+  'get_cs_rin_session',
+  'cs_rin_session_status',
+  'cs_rin_clear_cookie',
+  'browse_steam_path',
+  'open_file_dialog',
   'download_queue_get_state',
   'remove_provider_key',
 ]);
@@ -176,36 +194,63 @@ class KrakenBridge {
    * timeout: ms before rejecting (default 30s).
    */
   invokeAsync(method, args = [], taskName = null, appId = null, timeout = 30000) {
-    return new Promise(async (resolve, reject) => {
-      const b = this._bridgeObj || window.Bridge;
-      if (!b) await this.ready;
+    if (!taskName) {
+      return Promise.reject(new Error(`[Bridge] invokeAsync requires a taskName for '${method}'`));
+    }
 
+    return new Promise((resolve, reject) => {
       let timer = null;
+      let settled = false;
+      let unsub = null;
+
       const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        this.off('task_finished', handler);
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (unsub) {
+          unsub();
+          unsub = null;
+        }
+      };
+
+      const finishResolve = (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
       };
 
       const handler = (raw) => {
         try {
           const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          const taskMatch  = !taskName || payload.task === taskName;
-          const appMatch   = !appId    || String(payload.app_id) === String(appId);
+          const taskMatch = payload?.task === taskName;
+          const appMatch = !appId || String(payload?.app_id) === String(appId);
           if (taskMatch && appMatch) {
-            cleanup();
-            resolve(payload);
+            finishResolve(payload);
           }
-        } catch { /* ignore */ }
+        } catch { /* ignore malformed payload */ }
       };
 
-      if (taskName) this.on('task_finished', handler);
+      const start = async () => {
+        if (!this._bridgeObj && !window.Bridge && !isDev && !isElectron) {
+          await this.ready;
+        }
+        unsub = this.on('task_finished', handler);
+        timer = setTimeout(() => {
+          finishReject(new Error(`[Bridge] Timeout waiting for ${taskName}`));
+        }, timeout);
+        await this.call(method, ...args);
+      };
 
-      timer = setTimeout(() => {
-        cleanup();
-        reject(new Error(`[Bridge] Timeout waiting for ${taskName ?? method}`));
-      }, timeout);
-
-      await this.call(method, ...args);
+      start().catch(finishReject);
     });
   }
 }

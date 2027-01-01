@@ -1,0 +1,67 @@
+.srm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+}
+
+.srm-card {
+  width: min(420px, calc(100vw - 32px));
+  padding: 22px 22px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-1);
+  color: var(--t-primary);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.srm-card h3 {
+  margin: 10px 0 8px;
+  font-size: 18px;
+}
+
+.srm-card p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t-secondary);
+}
+
+.srm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.srm-skip,
+.srm-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.srm-skip {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--t-primary);
+}
+
+.srm-go {
+  background: var(--c-accent);
+  color: var(--hero-cta-fg, #041018);
+}
+
+.srm-go:disabled,
+.srm-skip:disabled { opacity: 0.55; cursor: default; }
+
+.srm-card .spin { animation: srm-spin 0.8s linear infinite; }
+@keyframes srm-spin { to { transform: rotate(360deg); } }

@@ -1,6 +1,6 @@
 import React, { memo } from 'react';
 import { motion } from 'framer-motion';
-import { Download, Lock, Zap, Star } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import './GameCard.css';
 

@@ -11,8 +11,10 @@
 set -eo pipefail
 
 FORCE_FRESH=0
+SKIP_UI=0
 for arg in "$@"; do
     [ "$arg" = "--fresh" ] && FORCE_FRESH=1
+    [ "$arg" = "--skip-ui" ] && SKIP_UI=1
 done
 
 APP_NAME="Kraken"
@@ -117,10 +119,10 @@ else
 fi
 
 # ── Step 2.5: Build React Web UI ─────────────────────────────────────────────
-if [ -d "frontend" ] && command -v npm >/dev/null 2>&1; then
+if [ "$SKIP_UI" = "0" ] && [ -d "frontend" ] && command -v npm >/dev/null 2>&1; then
     echo ""
     echo "==> Building React Web UI..."
-    (cd frontend && npm install && npm run build) || die "Failed to build React Web UI."
+    (cd frontend && npm ci && npm run build) || die "Failed to build React Web UI."
 fi
 
 # ── Step 3: PyInstaller ───────────────────────────────────────────────────────

@@ -24,11 +24,11 @@ const STEPS = [
     title: 'Pause and speed limit',
     body: 'The download bar pauses between CDN chunks and keeps the real percent after restart. Cap native speed in Settings (KB/s, 0 = unlimited).',
     page: 'library',
-    demo: 'Demo: “Kraken Sample” — injected Lua, files not on disk → Download, not Play.',
+    demo: 'Demo: “Kraken Sample” — injected Lua, files not on disk → Download Game, not Play Game.',
   },
   {
-    title: 'Library: Play vs Download',
-    body: 'Installed games show Play. Lua-only / manifest-only titles show Download and open Steam’s install dialog. Open this tour again from Settings anytime.',
+    title: 'Library: Manifest, Download, Play',
+    body: 'Store titles without a Lua show Download Manifest. After the manifest is in Steam, the button becomes Download Game and opens Steam’s installer. Installed games show Play Game (Steam still launches them).',
     page: 'library',
   },
 ];

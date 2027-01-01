@@ -5,11 +5,11 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  ArrowLeft, Download, Play, Wrench, ShieldAlert,
+  ArrowLeft, Download, Play, Wrench, ShieldAlert, FileDown,
   ShieldCheck, ShieldOff, Package, Clock, HardDrive,
   ChevronLeft, ChevronRight, RefreshCw, CheckSquare, Square, Info,
   Zap, Calendar, User, Tag, AlertTriangle, CheckCircle,
-  ArrowDownToLine, Loader2, Maximize2, X
+  ArrowDownToLine, Loader2, Maximize2, X, Bell, KeyRound
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { useAppStore } from '../store/useAppStore';
@@ -18,10 +18,12 @@ import { useCrackStatus } from '../hooks/useCrackStatus';
 import { useSteamDetails } from '../hooks/useSteamDetails';
 import CrackPanel from '../components/CrackPanel';
 import UnlockRecipe from '../components/UnlockRecipe';
+import SaveSyncCard from '../components/SaveSyncCard';
 import GameDowngradeTab from '../components/GameDowngradeTab';
 import DownloadSourceModal from '../components/DownloadSourceModal';
 import CrackVersionModal from '../components/CrackVersionModal';
 import SteamImage, { SteamLogo } from '../components/SteamImage';
+import { GAME_ACTION, gamePrimaryAction, installViaSteam, playViaSteam } from '../lib/libraryActions';
 import './GameHub.css';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -39,27 +41,30 @@ function isRemovedDenuvoText(text) {
   return /denuvo/i.test(s) && /removed|stripped|dropped|retired/i.test(s);
 }
 
+function isJunkProtection(value) {
+  return !String(value || '').trim()
+    || /^(tbd|tba|n\/?a|none|unknown|to be (determined|announced)|-+)$/i.test(String(value).trim());
+}
+
 function pickProtection(remote, steam, bundled, extra) {
   const remoteP = String(remote || '').trim();
+  if (remoteP && !isJunkProtection(remoteP)) return remoteP;
   const bundledP = String(bundled || '').trim();
   const steamP = String(steam || '').trim();
-  const removedHit = [remoteP, bundledP, steamP].find(isRemovedDenuvoText)
+  const removedHit = [bundledP, steamP].find(isRemovedDenuvoText)
     || (extra?.denuvo_removed ? 'Denuvo removed by developer' : '');
   if (removedHit || extra?.denuvo_removed) {
-    const rest = [remoteP, bundledP, steamP]
+    const rest = [bundledP, steamP]
       .flatMap((chunk) => chunk.split(/\s*(?:\+|\/|,|&)\s*/))
       .map((token) => token.trim())
-      .filter((token) => token && !/denuvo/i.test(token) && !/removed|stripped|dropped|retired/i.test(token));
+      .filter((token) => token && !/denuvo/i.test(token) && !/removed|stripped|dropped|retired/i.test(token) && !isJunkProtection(token));
     const unique = [...new Set(rest)];
     return unique.length
       ? `Denuvo removed by developer + ${unique.join(' + ')}`
       : 'Denuvo removed by developer';
   }
-  if (bundledP && /denuvo/i.test(remoteP) && !/denuvo/i.test(bundledP)) return bundledP;
-  if (bundledP && /denuvo/i.test(steamP) && !/denuvo/i.test(bundledP)) {
-    return remoteP && !/denuvo/i.test(remoteP) ? remoteP : bundledP;
-  }
-  return remoteP || steamP || bundledP || '';
+  const named = [steamP, bundledP].find((value) => value && !isJunkProtection(value));
+  return named || 'Steam DRM';
 }
 
 function getDrmIcons(drmStr) {
@@ -161,7 +166,7 @@ function placeholderGameName(name, appId) {
   return Boolean(appId) && n === String(appId);
 }
 
-function HeroSlideshow({ appId, activeGame, displayName, crackInfo, screenshots, movies, onBack }) {
+function HeroSlideshow({ appId, activeGame, displayName, crackInfo, screenshots, movies, logoUrl, onBack }) {
   const [idx, setIdx] = useState(0);
   const [lightbox, setLightbox] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -283,6 +288,7 @@ function HeroSlideshow({ appId, activeGame, displayName, crackInfo, screenshots,
           <SteamLogo
             appId={appId}
             name={displayName || activeGame.name}
+            src={logoUrl || activeGame?.logo_url}
             className="gh-hero-logo-img"
             titleClassName="gh-hero-title"
           />
@@ -295,16 +301,48 @@ function HeroSlideshow({ appId, activeGame, displayName, crackInfo, screenshots,
             }
             
             return (
-              <span className={`gh-drm-badge with-icon ${crackInfo.cracked ? 'cracked' : 'locked'}`} title={crackInfo.drm}>
+              <span className={`gh-drm-badge with-icon ${crackInfo.playable_now ? 'cracked' : (crackInfo.crack_stale || crackInfo.badge === 'build_mismatch' ? 'locked' : (crackInfo.scene_release_exists ? 'cracked' : 'locked'))}`} title={crackInfo.drm}>
                 <span className="drm-icons-row" style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
                   {drmIcons.map(item => <span key={item.id} title={item.id}>{item.icon}</span>)}
                 </span>
-                {crackInfo.cracked 
-                  ? `Cracked${crackInfo.crack_source ? ` (${crackInfo.crack_source})` : ''} ${crackInfo.crack_days ? `[${crackInfo.crack_days}]` : ''}` 
-                  : `${crackInfo.drm || 'Protected'}`}
+                {crackInfo.playable_now
+                  ? 'Ready to play'
+                  : crackInfo.crack_stale
+                    ? 'Crack stale'
+                    : crackInfo.crack_for_your_build
+                      ? 'Crack for this build'
+                      : crackInfo.scene_release_exists
+                        ? `Scene release${crackInfo.crack_source ? ` (${crackInfo.crack_source})` : ''}`
+                        : `${crackInfo.drm || 'Protected'}`}
               </span>
             );
           })()}
+          {crackInfo.protection_conflict && (
+            <span className="gh-drm-badge locked" title={(crackInfo.protection_votes || []).map((v) => v.human || v.id).join(' · ')}>
+              Sources disagree
+            </span>
+          )}
+          {crackInfo.protection_conflict && (
+            <DrmExplainButton appId={appId} gameName={activeGame?.name} />
+          )}
+          {crackInfo.crack_signal?.kind && crackInfo.crack_signal.kind !== 'unrelated' && (
+            <span
+              className={`gh-drm-badge ${crackInfo.crack_signal.stale || crackInfo.crack_signal.kind === 'request' ? 'locked' : 'steam'}`}
+              title={crackInfo.crack_signal.title || ''}
+              onClick={() => {
+                if (crackInfo.crack_signal.url) bridge.call('open_url', crackInfo.crack_signal.url);
+              }}
+              style={{ cursor: crackInfo.crack_signal.url ? 'pointer' : 'default' }}
+            >
+              {crackInfo.crack_signal.kind === 'request'
+                ? 'CrackWatch request'
+                : crackInfo.crack_signal.kind === 'denuvo_removed'
+                  ? 'CrackWatch: Denuvo removed'
+                  : crackInfo.crack_signal.stale
+                    ? `Old CrackWatch ${crackInfo.crack_signal.as_of || ''}`.trim()
+                    : `CrackWatch ${crackInfo.crack_signal.age_days != null ? `${crackInfo.crack_signal.age_days}d ago` : 'signal'}`}
+            </span>
+          )}
           {activeGame.size && activeGame.size !== '—' && (<span className="gh-hero-stat"><HardDrive size={11} /> {activeGame.size}</span>)}
           {activeGame.playtime && activeGame.playtime !== '—' && (<span className="gh-hero-stat"><Clock size={11} /> {activeGame.playtime}</span>)}
         </div>
@@ -352,6 +390,139 @@ function HeroSlideshow({ appId, activeGame, displayName, crackInfo, screenshots,
   );
 }
 
+function DrmExplainButton({ appId, gameName }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState('');
+
+  const run = async () => {
+    if (!appId || busy) return;
+    setBusy(true);
+    setOpen(true);
+    try {
+      const payload = await bridge.invokeAsync(
+        'explain_drm',
+        [String(appId), gameName || ''],
+        'explain_drm',
+        String(appId),
+        25000,
+      );
+      setText(payload?.summary || payload?.message || 'Brak wyjaśnienia.');
+    } catch (e) {
+      setText(String(e?.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="gh-drm-explain">
+      <button type="button" className="gh-drm-badge steam" onClick={run} disabled={busy}>
+        {busy ? 'Tłumaczę…' : 'Wyjaśnij DRM'}
+      </button>
+      {open && text ? <p className="gh-drm-explain-copy">{text}</p> : null}
+    </div>
+  );
+}
+
+function parseUnlockMode(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+function LicenseModeCard({ state, busy, onApply }) {
+  const mode = state?.mode === 'owned' ? 'owned' : (state?.mode === 'kraken' ? 'kraken' : '');
+  const conflict = Boolean(state?.smokeapi_conflict || (state?.smokeapi_present && mode === 'kraken'));
+  if (!state) {
+    return (
+      <div className="gh-license-card">
+        <div className="gh-license-kicker">License source</div>
+        <p className="gh-license-copy">Checking how this title is unlocked…</p>
+      </div>
+    );
+  }
+  return (
+    <div className="gh-license-card">
+      <div className="gh-license-kicker">License source</div>
+      <p className="gh-license-title">How should Steam treat this game?</p>
+      <p className="gh-license-copy">
+        LumaCore stays installed for all of Steam. This switch only changes this title:
+        either Kraken fakes the license with Lua, or Steam uses a game you actually own.
+      </p>
+      <div className="gh-license-choices">
+        <button
+          type="button"
+          className={`gh-license-choice ${mode === 'kraken' ? 'active' : ''}`}
+          disabled={busy}
+          onClick={() => {
+            if (mode === 'kraken' && !conflict) return;
+            onApply('kraken', false);
+          }}
+        >
+          <strong>Kraken unlock</strong>
+          <span>LumaCore + Lua. Original steam_api.dll. This is what Kraken installs.</span>
+        </button>
+        <button
+          type="button"
+          className={`gh-license-choice ${mode === 'owned' ? 'active' : ''}`}
+          disabled={busy}
+          onClick={() => {
+            if (mode === 'owned') return;
+            onApply('owned', false);
+          }}
+        >
+          <strong>I own this on Steam</strong>
+          <span>Lua for this app is removed. Steam uses your real license.</span>
+        </button>
+      </div>
+      {mode === 'owned' && (
+        <label className="gh-license-extra">
+          <input
+            type="checkbox"
+            checked={Boolean(state?.extra_dlc)}
+            disabled={busy}
+            onChange={(e) => onApply('owned', e.target.checked)}
+          />
+          <span>
+            Unlock extra DLC with SmokeAPI in this folder only. Use this when you own the base
+            game and want DLC that Steam does not. Prefer the DLC Manager (Lua) when possible.
+          </span>
+        </label>
+      )}
+      {conflict && (
+        <div className="gh-license-warn">
+          <AlertTriangle size={14} />
+          <span>
+            SmokeAPI replaced steam_api.dll here. On a Kraken-unlocked title that can make the
+            game say you do not own it — the 007 First Light error. Restore the original DLL.
+          </span>
+        </div>
+      )}
+      {state?.message && (
+        <p className="gh-license-copy">{state.message}</p>
+      )}
+      <div className="gh-license-actions">
+        {conflict && (
+          <button type="button" disabled={busy} onClick={() => onApply(mode, false)}>
+            <KeyRound size={12} /> Restore original steam_api
+          </button>
+        )}
+        {state?.restart_steam && (
+          <button type="button" onClick={() => window.Bridge?.restart_steam?.()}>
+            Restart Steam now
+          </button>
+        )}
+        {busy && (
+          <button type="button" disabled>
+            <Loader2 size={12} className="spin" /> Updating…
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── DLC Manager ───────────────────────────────────────────────────────────────
 function DLCManager({ appId, steamDlcs }) {
   const [dlcs, setDlcs] = useState([]);
@@ -359,6 +530,19 @@ function DLCManager({ appId, steamDlcs }) {
   const [applying, setApplying] = useState(false);
   const [done, setDone] = useState(false);
   const [status, setStatus] = useState('');
+  const [luaIds, setLuaIds] = useState(new Set());
+  const [restartNeeded, setRestartNeeded] = useState(false);
+
+  const refreshLua = useCallback(async () => {
+    if (!appId) return;
+    try {
+      const raw = await bridge.call('get_lua_dlc_state', String(appId));
+      const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      setLuaIds(new Set((data?.ids || []).map(String)));
+    } catch {
+      setLuaIds(new Set());
+    }
+  }, [appId]);
 
   useEffect(() => {
     const rows = Array.isArray(steamDlcs)
@@ -371,10 +555,13 @@ function DLCManager({ appId, steamDlcs }) {
     setDlcs(rows);
   }, [steamDlcs]);
 
+  useEffect(() => { refreshLua(); }, [refreshLua]);
+
   const toggle = (id) =>
     setSelected((prev) => {
       const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
 
@@ -403,8 +590,10 @@ function DLCManager({ appId, steamDlcs }) {
     }
     setApplying(false);
     setDone(true);
-    setStatus(ok ? `Queued ${ok} DLC download(s). Watch Logs for progress.` : 'Nothing queued.');
-    setTimeout(() => setDone(false), 5000);
+    setRestartNeeded(ok > 0);
+    await refreshLua();
+    setStatus(ok ? `Queued ${ok} DLC. Restart Steam so Lua loads.` : 'Nothing queued.');
+    setTimeout(() => setDone(false), 8000);
   };
 
   return (
@@ -435,6 +624,7 @@ function DLCManager({ appId, steamDlcs }) {
               : <Square size={13} className="dlc-check" />
             }
             <span className="gh-dlc-name">{dlc.name}</span>
+            {luaIds.has(dlc.id) && <span className="gh-dlc-lua-badge">w Lua</span>}
             {dlc.free && <span className="gh-dlc-free-badge">Free</span>}
           </button>
         ))}
@@ -452,22 +642,47 @@ function DLCManager({ appId, steamDlcs }) {
             : <><Package size={13} /> Unlock {selected.size} DLC</>
         }
       </button>
+      {restartNeeded && (
+        <button
+          type="button"
+          className="gh-dlc-apply"
+          onClick={() => window.Bridge?.restart_steam?.()}
+        >
+          Restart Steam
+        </button>
+      )}
     </div>
   );
 }
 
 // ── Action Bar ────────────────────────────────────────────────────────────────
-function ActionBar({ game, crackInfo, onOpenDownloadModal, onFixTools, downloading, setDownloading, dlProgress, setDlProgress }) {
+function ActionBar({ game, crackInfo, onOpenDownloadModal, onFixTools }) {
+  const watchlist = useAppStore((s) => s.watchlist);
+  const toggleWatch = useAppStore((s) => s.toggleWatch);
+  const watching = (watchlist || []).some((item) => String(item.app_id) === String(game?.app_id));
   const libGame = useAppStore((s) =>
     (s.games || []).find((g) => String(g.app_id) === String(game?.app_id)) || null
   );
+  const job = useAppStore((s) => s.manifestJobs[String(game?.app_id || '')] || null);
+  const downloading = Boolean(job?.active);
+  const dlProgress = Number(job?.progress) || 0;
+  const dlLog = Array.isArray(job?.log) ? job.log : [];
   const inLibrary = Boolean(libGame);
   const [launching, setLaunching] = useState(false);
   const [autoUpdate, setAutoUpdate] = useState(Boolean(game?.auto_update || libGame?.auto_update));
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
   const [restartAfterUpdate, setRestartAfterUpdate] = useState(false);
-  const isInstalled = Boolean(libGame?.installed) || !!game?.path;
+  const mergedGame = {
+    ...game,
+    ...(libGame || {}),
+    app_id: game?.app_id,
+    in_library: inLibrary,
+    installed: Boolean(libGame?.installed) || Boolean(game?.installed),
+    path: libGame?.path || game?.path || '',
+    manifest_only: libGame ? Boolean(libGame.manifest_only) : false,
+  };
+  const primaryAction = gamePrimaryAction(mergedGame);
 
   useEffect(() => {
     if (libGame?.auto_update !== undefined) {
@@ -533,77 +748,62 @@ function ActionBar({ game, crackInfo, onOpenDownloadModal, onFixTools, downloadi
     setTimeout(() => setCheckingUpdate(false), 90000);
   };
 
-  useEffect(() => {
-    const setupDlHandler = () => {
-      if (!window.Bridge?.download_progress?.connect) return null;
-      const handler = (jsonStr) => {
-        try {
-          const payload = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-          if (payload.app_id === String(game?.app_id)) {
-            setDlProgress(payload.progress || 0);
-            if (payload.error || payload.progress >= 100 || payload.status?.toLowerCase().includes('error') || payload.status?.toLowerCase().includes('failed')) {
-              setTimeout(() => setDownloading(false), 2000);
-            } else {
-              setDownloading(true);
-            }
-          }
-        } catch (e) {
-          console.error('Failed to parse download progress:', e);
-        }
-      };
-      window.Bridge.download_progress.connect(handler);
-      return handler;
-    };
-    let h = null;
-    if (window.Bridge) {
-      h = setupDlHandler();
-    } else {
-      import('../lib/bridge').then(({ bridge }) =>
-        bridge.ready.then(() => { h = setupDlHandler(); })
-      );
-    }
-    return () => {
-      try { if (h && window.Bridge?.download_progress?.disconnect) window.Bridge.download_progress.disconnect(h); } catch (e) {}
-    };
-  }, [game?.app_id, setDlProgress, setDownloading]);
-
   const handleLaunch = () => {
     setLaunching(true);
-    if (window.Bridge?.launch_game) window.Bridge.launch_game(game.app_id);
+    playViaSteam(game.app_id);
     setTimeout(() => setLaunching(false), 2000);
   };
 
   return (
     <div className="gh-action-bar">
-      {isInstalled ? (
+      {downloading ? (
+        <div className="gh-dl-wrap">
+          <button className="gh-btn-download" disabled>
+            <RefreshCw size={15} className="spin" /> {dlProgress}%
+          </button>
+          <div className="gh-dl-bar">
+            <motion.div
+              className="gh-dl-fill"
+              initial={{ width: 0 }}
+              animate={{ width: `${Math.max(dlProgress, 4)}%` }}
+              transition={{ duration: 0.1 }}
+            />
+          </div>
+        </div>
+      ) : primaryAction === GAME_ACTION.PLAY ? (
         <button className="gh-btn-play" onClick={handleLaunch} disabled={launching}>
-          {launching ? <><Loader2 size={16} className="spin" /> Launching…</> : <><Play size={16} /> Play</>}
+          {launching ? <><Loader2 size={16} className="spin" /> Launching…</> : <><Play size={16} /> Play Game</>}
+        </button>
+      ) : primaryAction === GAME_ACTION.DOWNLOAD_GAME ? (
+        <button
+          className="gh-btn-download"
+          onClick={() => installViaSteam(game.app_id)}
+        >
+          <Download size={15} /> Download Game
         </button>
       ) : (
-        <div className="gh-dl-wrap">
-          <button
-            className="gh-btn-download"
-            onClick={onOpenDownloadModal}
-            disabled={downloading}
-          >
-            {downloading
-              ? <><RefreshCw size={15} className="spin" /> {dlProgress}%</>
-              : <><Download size={15} /> Download & Install</>
-            }
-          </button>
-          {downloading && (
-            <div className="gh-dl-bar">
-              <motion.div
-                className="gh-dl-fill"
-                initial={{ width: 0 }}
-                animate={{ width: `${dlProgress}%` }}
-                transition={{ duration: 0.1 }}
-              />
-            </div>
-          )}
+        <button
+          className="gh-btn-download"
+          onClick={onOpenDownloadModal}
+        >
+          <FileDown size={15} /> Download Manifest
+        </button>
+      )}
+      {dlLog.length > 0 && (
+        <div className="gh-dl-log" aria-live="polite">
+          {dlLog.map((line, i) => (
+            <span key={`${i}-${line}`} className={i === dlLog.length - 1 ? 'is-current' : ''}>{line}</span>
+          ))}
         </div>
       )}
       <button className="gh-btn-secondary" onClick={onFixTools}><Wrench size={14} /> Fix Tools</button>
+      <button
+        className={`gh-btn-secondary ${watching ? 'is-watch' : ''}`}
+        onClick={() => toggleWatch(game.app_id, game.name)}
+        title={watching ? 'Stop watching for a pack' : 'Watch this unplayable title — toast when a pack lands'}
+      >
+        <Bell size={14} /> {watching ? 'Watching for pack' : 'Watch for pack'}
+      </button>
 
       {inLibrary && (
       <div className="gh-autoupdate-card">
@@ -678,8 +878,9 @@ export default function GameHub() {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showCrackModal, setShowCrackModal] = useState(false);
   const [showFixTools, setShowFixTools] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [dlProgress, setDlProgress] = useState(0);
+  const [unlockMode, setUnlockMode] = useState(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const patchManifestJob = useAppStore((s) => s.patchManifestJob);
   const hubOrigin = hubBackPage || 'store';
 
   const appId = activeGame?.app_id;
@@ -690,12 +891,48 @@ export default function GameHub() {
   // If no game selected, go back
   useEffect(() => {
     if (!activeGame) setActivePage('store');
-  }, [activeGame]);
+  }, [activeGame, setActivePage]);
 
   useEffect(() => {
     setTab('overview');
     setDowngradePrefill('');
+    setUnlockMode(null);
   }, [appId]);
+
+  useEffect(() => {
+    if (!appId) return undefined;
+    let cancelled = false;
+    bridge.ready.then(async () => {
+      try {
+        const raw = await bridge.call('get_game_unlock_mode', String(appId));
+        if (!cancelled) setUnlockMode(parseUnlockMode(raw));
+      } catch {
+        if (!cancelled) setUnlockMode(null);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [appId]);
+
+  const applyUnlockMode = useCallback(async (mode, extraDlc = false) => {
+    if (!appId || unlockBusy) return;
+    setUnlockBusy(true);
+    try {
+      const payload = await bridge.invokeAsync(
+        'set_game_unlock_mode',
+        [String(appId), mode, Boolean(extraDlc)],
+        'game_unlock_mode',
+        String(appId),
+        120000,
+      );
+      if (payload) {
+        setUnlockMode((prev) => ({ ...(prev || {}), ...payload, mode: payload.mode || mode }));
+      }
+    } catch (e) {
+      setUnlockMode((prev) => ({ ...(prev || {}), message: String(e?.message || e) }));
+    } finally {
+      setUnlockBusy(false);
+    }
+  }, [appId, unlockBusy]);
 
   useEffect(() => {
     const real = String(steamData?.name || '').trim();
@@ -718,11 +955,21 @@ export default function GameHub() {
     bundled?.drm || activeGame.drm,
     { denuvo_removed: catalogStatus?.denuvo_removed || steamData?.denuvo_removed || bundled?.denuvo_removed },
   );
+  const sceneExists = Boolean(
+    catalogStatus?.scene_release_exists
+    ?? bundled?.scene_release_exists
+    ?? bundled?.cracked
+    ?? catalogStatus?.cracked,
+  );
   const crackInfo = {
+    ...(catalogStatus || {}),
     drm: protection || 'Unknown',
     protection,
-    denuvo_removed: Boolean(catalogStatus?.denuvo_removed || steamData?.denuvo_removed || bundled?.denuvo_removed) || isRemovedDenuvoText(protection),
-    cracked: catalogStatus?.cracked ?? bundled?.cracked ?? (String(steamData?.crack_status || '').toLowerCase().includes('crack')),
+    denuvo_removed: catalogStatus
+      ? Boolean(catalogStatus.denuvo_removed)
+      : Boolean(steamData?.denuvo_removed || bundled?.denuvo_removed) || isRemovedDenuvoText(protection),
+    scene_release_exists: sceneExists,
+    cracked: sceneExists,
     status: catalogStatus?.status || steamData?.crack_status || '',
     status_key: catalogStatus?.status_key || '',
     url: catalogStatus?.url || steamData?.crack_url || `https://isitcracked.com/`,
@@ -736,13 +983,19 @@ export default function GameHub() {
     match_latest: catalogStatus?.match_latest,
     match_installed: catalogStatus?.match_installed,
     can_install: catalogStatus?.can_install,
-    can_install_this_build: catalogStatus?.can_install_this_build,
+    can_install_this_build: catalogStatus?.can_install_this_build ?? catalogStatus?.crack_for_your_build,
+    crack_for_your_build: Boolean(catalogStatus?.crack_for_your_build),
+    crack_applied: Boolean(catalogStatus?.crack_applied),
+    crack_verified: Boolean(catalogStatus?.crack_verified),
+    crack_stale: Boolean(catalogStatus?.crack_stale),
+    playable_now: Boolean(catalogStatus?.playable_now),
+    badge: catalogStatus?.badge || '',
     installed: catalogStatus?.installed ?? Boolean(activeGame?.path),
     fix: catalogStatus?.fix,
     crack_url: catalogStatus?.fix?.href || bundled?.crack_url,
     source_crack: catalogStatus?.source_crack || bundled?.source_crack || [],
     original_download: catalogStatus?.original_download || bundled?.original_download || [],
-    notes: bundled?.notes,
+    notes: catalogStatus?.notes || bundled?.notes,
   };
 
   const screenshots = steamData?.screenshots ?? [];
@@ -810,8 +1063,12 @@ export default function GameHub() {
           gameName={displayName}
           onClose={() => setShowDownloadModal(false)}
           onStartDownload={() => {
-            setDownloading(true);
-            setDlProgress(5);
+            patchManifestJob(appId, {
+              active: true,
+              progress: 5,
+              status: 'Starting…',
+              error: false,
+            });
           }}
         />
       )}
@@ -824,7 +1081,8 @@ export default function GameHub() {
         crackInfo={{ ...crackInfo, crack_source: sceneGroup || crackInfo.crack_source, crack_days: crackDays }}
         screenshots={screenshots}
         movies={movies}
-        onBack={() => setActivePage(hubOrigin === 'library' ? 'library' : 'store')}
+        logoUrl={steamData?.logo_url || activeGame?.logo_url || ''}
+        onBack={() => setActivePage(['home', 'library', 'store'].includes(hubOrigin) ? hubOrigin : 'store')}
       />
 
       {/* ── Body ─────────────────────────────────────────────────────── */}
@@ -847,10 +1105,6 @@ export default function GameHub() {
           <ActionBar
             game={activeGame}
             crackInfo={crackInfo}
-            downloading={downloading}
-            setDownloading={setDownloading}
-            dlProgress={dlProgress}
-            setDlProgress={setDlProgress}
             onFixTools={() => setShowFixTools(true)}
             onOpenDownloadModal={() => {
               const prot = String(crackInfo.protection || crackInfo.drm || '');
@@ -929,6 +1183,7 @@ export default function GameHub() {
                     <SteamLogo
                       appId={appId}
                       name={displayName}
+                      src={steamData?.logo_url || activeGame?.logo_url || ''}
                       className="gh-overview-logo-img"
                       titleClassName="gh-game-title"
                     />
@@ -953,6 +1208,12 @@ export default function GameHub() {
                     </div>
                   )}
 
+                  <LicenseModeCard
+                    state={unlockMode}
+                    busy={unlockBusy}
+                    onApply={applyUnlockMode}
+                  />
+
                   <UnlockRecipe
                     appId={appId}
                     gameName={displayName}
@@ -963,7 +1224,10 @@ export default function GameHub() {
                       setTab('downgrade');
                     }}
                     onOpenCrackTab={() => setTab('crack')}
+                    onFixSmoke={() => applyUnlockMode('kraken', false)}
                   />
+
+                  <SaveSyncCard appId={appId} gameName={displayName} />
 
                   {/* Short description */}
                   {shortDesc && (
@@ -976,20 +1240,26 @@ export default function GameHub() {
                       icon={<ShieldCheck size={15} />}
                       label="DRM Status"
                       value={
-                        crackInfo.drm === 'None'
+                        crackInfo.playable_now
+                          ? 'Ready ✓'
+                          : crackInfo.crack_stale
+                          ? 'Crack stale'
+                          : crackInfo.denuvo_removed
+                          ? 'Denuvo removed'
+                          : crackInfo.drm === 'None'
                           ? 'DRM-Free ✓'
-                          : crackInfo.drm === 'Steam DRM'
-                          ? 'Steam DRM ✓'
-                          : crackInfo.cracked
-                          ? 'Cracked ⚡'
-                          : 'Locked 🔒'
+                          : crackInfo.crack_for_your_build
+                          ? 'Pack for this build'
+                          : crackInfo.scene_release_exists
+                          ? 'Scene release'
+                          : 'Not playable'
                       }
                       accent={
-                        crackInfo.drm === 'None'
+                        crackInfo.playable_now || crackInfo.denuvo_removed || crackInfo.drm === 'None'
                           ? '#4ade80'
-                          : crackInfo.drm === 'Steam DRM'
-                          ? '#38bdf8'
-                          : crackInfo.cracked
+                          : crackInfo.crack_stale || crackInfo.crack_for_your_build
+                          ? '#fbbf24'
+                          : crackInfo.scene_release_exists
                           ? '#a78bfa'
                           : '#f87171'
                       }
@@ -1071,7 +1341,11 @@ export default function GameHub() {
                 <div className="gh-dlc-tab">
                   <div className="gh-dlc-intro">
                     <Package size={14} />
-                    <span>Select DLC to register in the game Lua and download depots.</span>
+                    <span>
+                      {unlockMode?.mode === 'owned'
+                        ? 'You own this on Steam. Extra DLC can still be added through Lua — LumaCore stays loaded for Steam as a whole. SmokeAPI is optional on Overview, and only for this folder.'
+                        : 'Select DLC to register in the game Lua. LumaCore reads that file. Do not replace steam_api.dll on a Kraken-unlocked title.'}
+                    </span>
                   </div>
                   <DLCManager appId={appId} steamDlcs={steamData?.dlc} />
                 </div>

@@ -4,7 +4,7 @@
  * Ryuu, DepotBox, or Local file.
  * Calls window.Bridge.download_game_with_source(app_id, source, ...)
  */
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Download, FolderOpen, Globe, Key, Zap, HardDrive, ChevronRight, AlertTriangle, History } from 'lucide-react';
 import './DownloadSourceModal.css';
@@ -161,7 +161,7 @@ export default function DownloadSourceModal({ appId, gameName, onClose, onStartD
           <div className="dsm-header">
             <div className="dsm-title">
               <Download size={15} />
-              <span>Download</span>
+              <span>Download Manifest</span>
               <span className="dsm-game-name">{gameName}</span>
             </div>
             <button className="dsm-close" onClick={onClose}><X size={15} /></button>

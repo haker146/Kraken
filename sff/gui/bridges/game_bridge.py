@@ -392,6 +392,70 @@ def _bridge_run_game_action_outside(bridge, game_path, game_name_or_app_id, app_
 
     bridge._run_async(_do, on_done=_on_done)
 
+def _bridge_get_game_unlock_mode(bridge, app_id):
+    """Return JSON describing this title's license source (Kraken vs owned)."""
+    from sff.game.unlock_mode import inspect
+    try:
+        steam = getattr(bridge, "_steam_path", None)
+        return json.dumps(inspect(steam, app_id))
+    except Exception as e:
+        logger.exception("get_game_unlock_mode failed: %s", e)
+        return json.dumps({
+            "app_id": str(app_id or ""),
+            "mode": "kraken",
+            "ok": False,
+            "message": str(e),
+        })
+
+
+def _bridge_set_game_unlock_mode(bridge, app_id, mode, extra_dlc=False):
+    """Switch this title between Kraken Lua unlock and a real Steam license."""
+    def _do():
+        from sff.game.unlock_mode import apply
+        steam = getattr(bridge, "_steam_path", None)
+        extra = extra_dlc in (True, "true", "True", 1, "1")
+        return apply(steam, app_id, str(mode or "kraken").strip().lower(), extra_dlc=extra)
+
+    def _ok(state):
+        state = state if isinstance(state, dict) else {}
+        extra = {k: v for k, v in state.items() if k not in ("ok", "message", "app_id")}
+        bridge._emit_task_result(
+            "game_unlock_mode",
+            bool(state.get("ok", True)),
+            state.get("message") or "License source updated.",
+            app_id=str(app_id or ""),
+            **extra,
+        )
+
+    def _err(msg):
+        bridge._emit_task_result(
+            "game_unlock_mode",
+            False,
+            str(msg) or "Could not change license source.",
+            app_id=str(app_id or ""),
+        )
+
+    bridge._run_async(_do, on_done=_ok, on_error=_err)
+
+
+def _bridge_get_lua_dlc_state(bridge, app_id):
+    """Which Steam appids are already claimed in this title's Lua."""
+    from sff.game.unlock_mode import lua_addappids, stplugin_lua_path
+    try:
+        steam = getattr(bridge, "_steam_path", None)
+        ids = lua_addappids(steam, app_id)
+        path = stplugin_lua_path(steam, app_id) if steam else None
+        return json.dumps({
+            "app_id": str(app_id or ""),
+            "ids": [str(i) for i in ids],
+            "lua_present": bool(path and path.is_file()),
+            "lua_path": str(path) if path else "",
+        })
+    except Exception as e:
+        logger.exception("get_lua_dlc_state failed: %s", e)
+        return json.dumps({"app_id": str(app_id or ""), "ids": [], "lua_present": False, "error": str(e)})
+
+
 def _bridge_extract_vdf_keys(bridge, vdf_path):
     """Extract depot keys from config.vdf."""
     try:

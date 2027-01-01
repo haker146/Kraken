@@ -199,6 +199,22 @@
   gap: 8px;
 }
 
+.gh-drm-explain {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+}
+.gh-drm-explain-copy {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--t-secondary);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+
 .gh-overview-meta {
   display: flex;
   align-items: center;
@@ -717,6 +733,22 @@
 
 .gh-dl-wrap { display: flex; flex-direction: column; gap: 5px; }
 
+.gh-dl-log {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px 0;
+}
+.gh-dl-log span {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--t-muted);
+}
+.gh-dl-log span.is-current {
+  color: var(--t-secondary, #cbd5e1);
+  font-weight: 600;
+}
+
 .gh-dl-bar {
   height: 4px;
   background: var(--c-surface-3);
@@ -746,6 +778,10 @@
   transition: background 0.15s, color 0.15s;
 }
 .gh-btn-secondary:hover { background: var(--c-surface-3); color: var(--t-primary); }
+.gh-btn-secondary.is-watch {
+  color: var(--c-yellow);
+  border-color: rgba(251, 191, 36, 0.35);
+}
 
 /* ── GameHub Auto-Update Card & Toggle ── */
 .gh-autoupdate-card {
@@ -1036,6 +1072,117 @@
   border-radius: 8px;
   color: var(--t-muted);
   font-size: 13px;
+}
+
+.gh-license-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-1);
+}
+.gh-license-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t-muted);
+}
+.gh-license-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--t-primary);
+}
+.gh-license-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t-secondary);
+}
+.gh-license-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.gh-license-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--t-secondary);
+  cursor: pointer;
+}
+.gh-license-choice strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--t-primary);
+}
+.gh-license-choice span {
+  font-size: 11px;
+  line-height: 1.4;
+}
+.gh-license-choice.active {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.08);
+  color: var(--t-primary);
+}
+.gh-license-choice:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.gh-license-extra {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--t-secondary);
+  cursor: pointer;
+}
+.gh-license-extra input {
+  margin-top: 2px;
+}
+.gh-license-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  color: #fecaca;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gh-license-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gh-license-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--t-primary);
+  border-radius: 99px;
+  padding: 5px 11px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.gh-license-actions button:disabled {
+  opacity: 0.5;
+  cursor: wait;
 }
 
 .gh-info-grid {
@@ -1355,6 +1502,17 @@
 }
 .gh-dlc-item.selected .gh-dlc-name { color: var(--t-primary); }
 
+.gh-dlc-lua-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--c-accent-dim);
+  color: var(--c-accent);
+  flex-shrink: 0;
+}
 .gh-dlc-free-badge {
   font-size: 10px;
   font-weight: 700;

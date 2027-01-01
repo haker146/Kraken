@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { motion } from 'framer-motion';
-import { 
-  FileText, Search, Trash2, Copy, RefreshCw, 
+import {
+  FileText, Search, Trash2, Copy, RefreshCw,
   ArrowDownCircle, AlertCircle, AlertTriangle, Info, Check, Bug
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
@@ -49,7 +48,7 @@ export default function Logs() {
         if (item && item.message) {
           setLogs(prev => [...prev.slice(-800), item]);
         }
-      } catch (err) {
+      } catch {
         // Fallback for raw text log
         if (typeof json === 'string') {
           setLogs(prev => [...prev.slice(-800), {

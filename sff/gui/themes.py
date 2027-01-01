@@ -85,13 +85,13 @@ THEMES = {
 }
 
 THEME_BACKGROUNDS = {
-    "steam": "#070b14",
+    "steam": "#090c12",
 }
 
 TITLEBAR_COLORS = {
     "steam": {
-        "bg": "#070b14",
-        "fg": "#e2e8f0",
+        "bg": "#0d1118",
+        "fg": "#f1f5f9",
         "accent": "#38bdf8",
         "close": "#ef4444",
         "border": "#1e293b",

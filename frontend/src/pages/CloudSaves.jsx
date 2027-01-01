@@ -1,106 +1,130 @@
-import React, { useState, useEffect } from 'react';
-import { Cloud, DownloadCloud, UploadCloud, Save, FolderOpen, RefreshCw, Archive } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Cloud, FolderOpen, RefreshCw, Search, UploadCloud } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { useAppStore } from '../store/useAppStore';
+import { useT } from '../lib/i18n';
 import './CloudSaves.css';
 
+function parseJson(raw, fallback) {
+  if (!raw) return fallback;
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return fallback; }
+}
+
+function formatBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function kindLabel(kind) {
+  return {
+    steam: 'Steam',
+    ludusavi: 'Manifest',
+    custom: 'Wskazany',
+    emu: 'Emu',
+    heuristic: 'Wykryty',
+  }[kind] || kind;
+}
+
 export default function CloudSaves() {
-  const [steamPath, setSteamPath] = useState('');
-  const [steam32Id, setSteam32Id] = useState('');
-  const [destFolder, setDestFolder] = useState('');
-  
-  const [appId, setAppId] = useState('');
-  const [gameName, setGameName] = useState('');
+  const t = useT();
+  const games = useAppStore((s) => s.games);
+  const [gdrive, setGdrive] = useState({ available: false, connected: false, email: '' });
+  const [enabled, setEnabled] = useState({});
+  const [gdriveBusy, setGdriveBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [details, setDetails] = useState({});
+  const [rowBusy, setRowBusy] = useState('');
+  const [note, setNote] = useState('');
 
-  const [loading, setLoading] = useState(true);
-  const [activeTask, setActiveTask] = useState(null);
-  const [logs, setLogs] = useState([]);
-  
-  const { games } = useAppStore();
-
-  useEffect(() => {
-    const init = async () => {
-      try {
-        const p = await bridge.call('get_secret_setting', 'steam_path');
-        const id = await bridge.call('get_secret_setting', 'steam32_id');
-        const d = await bridge.call('get_secret_setting', 'cloud_local_backup_dest');
-        
-        if (p) setSteamPath(p);
-        if (id) setSteam32Id(id);
-        if (d) setDestFolder(d);
-      } catch (err) {
-        console.error("Failed to load settings for cloud saves:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    init();
-
-    if (window.Bridge?.task_finished?.connect) {
-      window.Bridge.task_finished.connect(handleTaskFinished);
+  const loadState = useCallback(async () => {
+    try {
+      const raw = await bridge.call('get_save_sync_state');
+      const data = parseJson(raw, {});
+      setGdrive(data.gdrive || {});
+      setEnabled(data.enabled || {});
+    } catch {
+      setGdrive({ available: false, connected: false, email: '' });
     }
-    return () => {
-      try { window.Bridge?.task_finished?.disconnect(handleTaskFinished); } catch(e){}
-    };
   }, []);
 
-  const handleTaskFinished = (jsonStr) => {
+  const loadGame = useCallback(async (appId, name) => {
     try {
-      const res = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      if (res.task === 'cloud_backup' || res.task === 'cloud_restore') {
-        setActiveTask(null);
-        if (res.data?.logs) {
-           setLogs(prev => [...prev, ...res.data.logs]);
-        }
-        if (res.data?.success) {
-           setLogs(prev => [...prev, "Success!"]);
-        } else {
-           setLogs(prev => [...prev, "Error: " + (res.data?.error || "Unknown")]);
-        }
+      const raw = await bridge.call('detect_game_saves', String(appId), name || '');
+      const data = parseJson(raw, {});
+      setDetails((prev) => ({ ...prev, [String(appId)]: data }));
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    loadState();
+    const unsub = bridge.on('task_progress', (raw) => {
+      try {
+        const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (payload?.task === 'save_sync' && payload.status) setNote(String(payload.status));
+      } catch { /* ignore */ }
+    });
+    return unsub;
+  }, [loadState]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = (games || []).filter((g) => g.installed || g.path);
+    const filtered = q
+      ? rows.filter((g) => `${g.name} ${g.app_id}`.toLowerCase().includes(q))
+      : rows;
+    return [...filtered].sort((a, b) => {
+      const ae = enabled[String(a.app_id)] ? 0 : 1;
+      const be = enabled[String(b.app_id)] ? 0 : 1;
+      if (ae !== be) return ae - be;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+  }, [games, query, enabled]);
+
+  const toggleSync = async (game, on) => {
+    const id = String(game.app_id);
+    setRowBusy(id);
+    try {
+      const raw = await bridge.call('set_game_save_sync', id, on ? 'true' : 'false');
+      const data = parseJson(raw, {});
+      setEnabled(data.enabled || { ...enabled, [id]: on });
+      if (on) {
+        await loadGame(id, game.name);
+        await bridge.invokeAsync('backup_game_saves', [id, game.name || ''], 'backup_game_saves', id, 180000);
       }
-    } catch (e) {
-      console.error(e);
+    } finally {
+      setRowBusy('');
     }
   };
 
-  const doBackup = async () => {
-    if (!steamPath || !steam32Id || !appId || !gameName) {
-      setLogs(["Please fill in all required fields."]);
-      return;
-    }
-    setActiveTask('backup');
-    setLogs(["Starting backup for " + gameName + "..."]);
+  const pickFolder = async (game) => {
+    const id = String(game.app_id);
     try {
-      await bridge.call('cloud_backup', steamPath, steam32Id, appId, gameName, destFolder || '');
-    } catch (e) {
-      setLogs(prev => [...prev, "IPC Error: " + e.message]);
-      setActiveTask(null);
-    }
+      const path = await bridge.call('open_file_dialog');
+      if (!path) return;
+      await bridge.call('set_custom_save_path', id, String(path));
+      await loadGame(id, game.name);
+      if (enabled[id]) {
+        await bridge.invokeAsync('backup_game_saves', [id, game.name || ''], 'backup_game_saves', id, 180000);
+      }
+    } catch { /* ignore */ }
   };
 
-  const doRestore = async () => {
-    if (!steamPath || !steam32Id || !appId) {
-      setLogs(["Please fill in all required fields."]);
-      return;
-    }
-    setActiveTask('restore');
-    setLogs(["Starting restore for App ID " + appId + "..."]);
+  const syncNow = async () => {
+    setSyncBusy(true);
+    setNote('Wrzucam zapisy na Drive…');
     try {
-      await bridge.call('cloud_restore', destFolder || '', steamPath, steam32Id, appId);
+      const res = await bridge.invokeAsync('run_save_sync', [], 'save_sync', null, 300000);
+      setNote(res?.message || res?.msg || 'Gotowe.');
     } catch (e) {
-      setLogs(prev => [...prev, "IPC Error: " + e.message]);
-      setActiveTask(null);
+      setNote(String(e?.message || e));
+    } finally {
+      setSyncBusy(false);
     }
   };
-
-  if (loading) {
-    return (
-      <div className="cloudsaves-page center">
-        <RefreshCw className="spin" size={24} />
-      </div>
-    );
-  }
 
   return (
     <div className="cloudsaves-page">
@@ -109,105 +133,126 @@ export default function CloudSaves() {
           <Cloud size={28} className="icon-accent" />
           <h2>Cloud Saves</h2>
         </div>
-        <p>Backup and restore your local saves to/from your configured location.</p>
+        <p>
+          Włącz sync przy grze — przy starcie Krakena kopia idzie na Google Drive.
+          Jak zainstalujesz tytuł, w który grałeś wcześniej, Kraken zapyta czy przywrócić zapis.
+        </p>
       </div>
 
-      <div className="cloudsaves-grid">
-        <motion.div className="cs-card" initial={{opacity:0, y:10}} animate={{opacity:1, y:0}}>
-          <h3>Configuration</h3>
-          
-          <div className="cs-field">
-            <label>Steam Path</label>
-            <input 
-              value={steamPath}
-              onChange={e => setSteamPath(e.target.value)}
-              placeholder="C:\Program Files (x86)\Steam"
-            />
-          </div>
-
-          <div className="cs-field">
-            <label>Steam32 ID</label>
-            <input 
-              value={steam32Id}
-              onChange={e => setSteam32Id(e.target.value)}
-              placeholder="e.g. 12345678"
-            />
-            <p className="field-hint">Required to locate userdata folders.</p>
-          </div>
-
-          <div className="cs-field">
-            <label>Backup Destination (Optional)</label>
-            <input 
-              value={destFolder}
-              onChange={e => setDestFolder(e.target.value)}
-              placeholder="Defaults to AppData/SteaMidra/save_backups"
-            />
-          </div>
-        </motion.div>
-
-        <motion.div className="cs-card" initial={{opacity:0, y:10}} animate={{opacity:1, y:0}} transition={{delay: 0.1}}>
-          <h3>Action</h3>
-          
-          <div className="cs-field">
-            <label>Select Game (from Library)</label>
-            <select 
-              value={appId}
-              onChange={e => {
-                setAppId(e.target.value);
-                const g = games.find(x => x.app_id === e.target.value);
-                if (g) setGameName(g.name);
+      <div className="cs-gdrive">
+        <div>
+          <strong>Google Drive</strong>
+          <span>
+            {!gdrive.available
+              ? 'Niedostępne w tej paczce.'
+              : gdrive.connected
+                ? `Połączono${gdrive.email ? ` jako ${gdrive.email}` : ''}. Sync przy starcie dla włączonych gier.`
+                : 'Niepołączone — włączone gry zostają tylko jako kopia lokalna.'}
+          </span>
+        </div>
+        <div className="cs-gdrive-actions">
+          {gdrive.available && !gdrive.connected ? (
+            <button
+              type="button"
+              className="cs-btn backup"
+              disabled={gdriveBusy}
+              onClick={async () => {
+                setGdriveBusy(true);
+                try {
+                  await bridge.invokeAsync('gdrive_authorize', [], 'gdrive_authorize', null, 180000);
+                  await loadState();
+                } finally {
+                  setGdriveBusy(false);
+                }
               }}
             >
-              <option value="">-- Select a game --</option>
-              {games.map(g => (
-                <option key={g.app_id} value={g.app_id}>{g.name} ({g.app_id})</option>
-              ))}
-            </select>
-          </div>
-          
-          <div className="cs-field">
-             <label>App ID (Manual override)</label>
-             <input value={appId} onChange={e => setAppId(e.target.value)} placeholder="App ID" />
-          </div>
-          
-          <div className="cs-field">
-             <label>Game Name (Manual override)</label>
-             <input value={gameName} onChange={e => setGameName(e.target.value)} placeholder="Game Name" />
-          </div>
+              {gdriveBusy ? <RefreshCw size={14} className="spin" /> : <Cloud size={14} />}
+              Połącz Google Drive
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="cs-btn restore"
+            disabled={syncBusy || !Object.keys(enabled).length}
+            onClick={syncNow}
+          >
+            {syncBusy ? <RefreshCw size={14} className="spin" /> : <UploadCloud size={14} />}
+            Sync teraz
+          </button>
+        </div>
+      </div>
+      {note ? <p className="cs-note">{note}</p> : null}
 
-          <div className="cs-actions">
-            <button 
-              className="cs-btn backup" 
-              onClick={doBackup} 
-              disabled={activeTask !== null}
-            >
-              <UploadCloud size={16} /> 
-              {activeTask === 'backup' ? 'Backing up...' : 'Backup Save'}
-            </button>
-            <button 
-              className="cs-btn restore" 
-              onClick={doRestore}
-              disabled={activeTask !== null}
-            >
-              <DownloadCloud size={16} /> 
-              {activeTask === 'restore' ? 'Restoring...' : 'Restore Save'}
-            </button>
-          </div>
-        </motion.div>
+      <div className="cs-toolbar">
+        <Search size={14} />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Szukaj gry…"
+        />
+        <span>{Object.keys(enabled).length} z syncem</span>
       </div>
 
-      <motion.div className="cs-logs" initial={{opacity:0, y:10}} animate={{opacity:1, y:0}} transition={{delay: 0.2}}>
-        <div className="logs-header">
-          <Archive size={16} /> Activity Log
-        </div>
-        <div className="logs-body">
-          {logs.length === 0 ? (
-            <span className="log-empty">No activity yet.</span>
-          ) : (
-            logs.map((l, i) => <div key={i} className="log-line">{l}</div>)
-          )}
-        </div>
-      </motion.div>
+      <div className="cs-game-list">
+        {visible.map((g) => {
+          const id = String(g.app_id);
+          const on = Boolean(enabled[id]);
+          const info = details[id];
+          const locs = info?.locations || [];
+          return (
+            <article key={id} className={`cs-game ${on ? 'is-on' : ''}`}>
+              <div className="cs-game-main">
+                <button
+                  type="button"
+                  className={`cs-toggle ${on ? 'is-on' : ''}`}
+                  disabled={rowBusy === id}
+                  onClick={() => toggleSync(g, !on)}
+                >
+                  <span />
+                </button>
+                <div>
+                  <strong>{g.name}</strong>
+                  <span className="cs-game-id">{id}</span>
+                </div>
+                <button
+                  type="button"
+                  className="cs-mini"
+                  onClick={() => loadGame(id, g.name)}
+                >
+                  Foldery
+                </button>
+                <button type="button" className="cs-mini" onClick={() => pickFolder(g)}>
+                  <FolderOpen size={13} /> Wskaż
+                </button>
+              </div>
+              {(info || on) && (
+                <ul className="cs-paths">
+                  {(locs.length ? locs : [{ path: 'Szukam folderów…', kind: '', file_count: 0, exists: false }]).map((loc) => (
+                    <li key={loc.path}>
+                      <em>{kindLabel(loc.kind)}</em>
+                      <code title={loc.path}>{loc.path}</code>
+                      <span>
+                        {loc.exists
+                          ? `${loc.file_count} plików · ${formatBytes(loc.bytes)}`
+                          : 'brak na dysku'}
+                      </span>
+                    </li>
+                  ))}
+                  {!locs.length && info ? (
+                    <li className="is-empty">Nie znalazłem zapisu — wskaż folder (Documents, AppData, Saved Games…).</li>
+                  ) : null}
+                </ul>
+              )}
+            </article>
+          );
+        })}
+        {visible.length === 0 ? (
+          <div className="ui-empty">
+            <strong>{!gdrive.connected && gdrive.available ? t('cloud.emptyTitle') : t('lib.emptyTitle')}</strong>
+            <p>{!gdrive.connected && gdrive.available ? t('cloud.emptyDesc') : t('common.noResults')}</p>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

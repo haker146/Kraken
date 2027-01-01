@@ -163,19 +163,24 @@ class StoreApiClient:
 
     @staticmethod
     def validate_api_key(api_key):
-        """Test the key against the Hubcap API to see if it's valid."""
+        """True if Hubcap accepted the key, False on 401/403, None if unknown."""
         if not api_key or not str(api_key).strip():
             return False
-        client = StoreApiClient(str(api_key).strip())
+        client = StoreApiClient(str(api_key).strip(), timeout=15.0)
         return client.test_api_key()
 
     def test_api_key(self):
         try:
             resp = self._get_client().get("/user/stats")
-            return resp.status_code == 200
+            if resp.status_code in (401, 403):
+                return False
+            if resp.status_code == 200:
+                return True
+            logger.info("Hubcap key probe HTTP %s — not treating as expired", resp.status_code)
+            return None
         except Exception as e:
-            logger.warning("API key test failed: %r", e)
-            return False
+            logger.info("API key test failed: %r — not treating as expired", e)
+            return None
 
     # --- library browsing ---
 

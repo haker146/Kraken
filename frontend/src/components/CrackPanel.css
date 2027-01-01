@@ -42,6 +42,31 @@
   gap: 6px;
 }
 
+.crack-preview-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  max-height: 160px;
+  overflow: auto;
+}
+.crack-preview-list code { font-size: 11px; }
+.crack-candidates {
+  flex-direction: column;
+}
+.crack-candidates li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.crack-candidates li.is-selected {
+  color: var(--t-primary);
+}
+.crack-candidates li.is-selected code {
+  color: var(--c-accent);
+}
+
 .crack-chip {
   font-size: 11px;
   font-weight: 600;
@@ -317,6 +342,18 @@
 }
 .crack-uncracked-msg p { font-size: 13px; color: var(--t-secondary); margin: 0; }
 .crack-muted { font-size: 12.5px; line-height: 1.5; color: var(--t-muted) !important; margin: 0; }
+.crack-signal { padding: 0 4px 8px; }
+.crack-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  color: var(--c-accent);
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
 
 @keyframes spin { to { transform: rotate(360deg); } }
 .spin { animation: spin 0.8s linear infinite; }

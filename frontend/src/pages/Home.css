@@ -42,8 +42,8 @@
   cursor: pointer;
 }
 .home-luma-restart {
-  background: #38bdf8;
-  color: #041018;
+  background: var(--hero-cta-bg);
+  color: var(--hero-cta-fg);
 }
 .home-luma-setup {
   background: transparent;
@@ -125,12 +125,15 @@
 }
 
 .home-hero-logo {
-  max-width: 440px;
-  max-height: 128px;
+  max-width: min(520px, 72vw);
+  max-height: 148px;
   width: auto;
   height: auto;
   object-fit: contain;
-  filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.85));
+  object-position: left bottom;
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.92)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.95));
+  user-select: none;
+  pointer-events: none;
 }
 
 .home-hero-title {

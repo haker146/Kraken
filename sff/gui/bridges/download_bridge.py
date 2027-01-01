@@ -46,10 +46,12 @@ _ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
 _DDMOD_PCT_RE = re.compile(r"^\s*(\d{1,3}(?:\.\d+)?)%\s")
 
 
-def _flag_dead_paid_key(bridge, source):
-    """If a paid provider returned nothing, notify UI so the key can be removed."""
+def _flag_dead_paid_key(bridge, source, reason="auth"):
+    """Notify UI only when the provider rejected the API key (401/403)."""
+    if reason not in ("auth", "401", "403"):
+        return
     try:
-        from sff.network.provider_keys import source_to_provider_label
+        from sff.network.provider_keys import PROVIDER_PAGES, source_to_provider_label
         label = source_to_provider_label(source)
         if not label:
             return
@@ -60,12 +62,8 @@ def _flag_dead_paid_key(bridge, source):
             "task": "provider_keys",
             "invalid": [label],
             "fallback": "free providers (GMRC / GitHub)",
-            "pages": {label: {
-                "Hubcap": "https://hubcap.pages.dev",
-                "Ryuu": "https://generator.ryuu.lol",
-                "DepotBox": "https://depotbox.org",
-            }.get(label, "")},
-            "reason": "empty_download",
+            "pages": {label: PROVIDER_PAGES.get(label, "")},
+            "reason": "auth",
         }))
     except Exception as exc:
         logger.debug("dead-key notify failed: %s", exc)
@@ -353,8 +351,17 @@ def _bridge_run_windows_fastest(bridge, app_id, source='', request_update=False,
         lib_path = Path(bridge._active_library) if bridge._active_library else steam_path
 
         # Step 1: download lua
+        source_label = {
+            "hubcap": "Hubcap",
+            "oureveryday": "MIdraeveryday",
+            "ryuu": "Ryuu",
+            "depotbox": "DepotBox",
+        }.get(str(source or "").lower(), "provider")
         bridge.download_progress.emit(json.dumps({
-            "app_id": app_id, "status": "Downloading Lua", "progress": 10
+            "app_id": app_id, "status": f"Connecting to {source_label}", "progress": 6
+        }))
+        bridge.download_progress.emit(json.dumps({
+            "app_id": app_id, "status": f"Downloading Lua from {source_label}", "progress": 10
         }))
         if source == "hubcap":
             selected_source = LuaEndpoint.HUBCAP
@@ -381,18 +388,14 @@ def _bridge_run_windows_fastest(bridge, app_id, source='', request_update=False,
             request_update=request_update,
         )
         if not lua_path:
-            # Surface a clear failure to the UI so the bar doesnt sit at
-            # 10% forever. download_lua_direct returns None on timeout
-            # against the Steam CM (30s ceiling) or any other source
-            # error. The user can switch source and retry.
-            _flag_dead_paid_key(bridge, source)
+            # Empty lua is usually "game not on this source" or a timeout —
+            # not proof the API key expired.
             bridge.download_progress.emit(json.dumps({
                 "task": "download_fastest",
                 "app_id": app_id,
                 "status": (
-                    "Lua download failed. Steam CM may be down or the "
-                    "selected source returned nothing. Try a different "
-                    "provider (Hubcap / MidraEveryDay) and retry."
+                    f"{source_label} returned nothing for this app. "
+                    "Try another source (MIdraeveryday / Ryuu) and retry."
                 ),
                 "progress": 0,
                 "error": True,
@@ -490,10 +493,9 @@ def _bridge_run_windows_fastest(bridge, app_id, source='', request_update=False,
                 
             downloader.download_manifests_parallel(parsed, auto_manifest=True, manifest_override=manifest_map)
             if not manifest_map:
-                _flag_dead_paid_key(bridge, source)
                 bridge.download_progress.emit(json.dumps({
                     "app_id": app_id,
-                    "status": "Empty download failed — no manifests from this source.",
+                    "status": "Lua is in, but Steam returned no depot manifests. Try Download Game in Steam, or another source.",
                     "progress": 0,
                     "error": True,
                 }))
@@ -570,10 +572,9 @@ def _bridge_run_windows_fastest(bridge, app_id, source='', request_update=False,
         files_exist = common_dir.is_dir() and any(common_dir.iterdir())
 
         if not setup_ok:
-            _flag_dead_paid_key(bridge, source)
             bridge.download_progress.emit(json.dumps({
                 "app_id": app_id,
-                "status": "Empty download failed — no manifests.",
+                "status": "Lua installed, but no depot manifests were written.",
                 "progress": 0,
                 "error": True,
             }))

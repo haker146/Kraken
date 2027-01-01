@@ -179,9 +179,16 @@ def _parse_html(html: str) -> dict | None:
 
 def _protection_override(name: str = "", app_id=None, slug: str = "") -> str:
     aid = str(app_id or "").strip()
+    key = str(slug or slugify(name) or "").strip().lower()
+    try:
+        from sff.network.protection_overrides import lookup_override
+        rec = lookup_override(aid, key)
+        if rec and rec.get("protection"):
+            return str(rec["protection"])
+    except Exception:
+        pass
     if aid and aid in _PROTECTION_BY_APPID:
         return _PROTECTION_BY_APPID[aid]
-    key = str(slug or slugify(name) or "").strip().lower()
     return _PROTECTION_BY_SLUG.get(key, "")
 
 
@@ -268,6 +275,12 @@ def denuvo_removed_by_developer(
     slug: str = "",
 ) -> bool:
     aid = str(app_id or "").strip()
+    try:
+        from sff.network.protection_overrides import denuvo_removed_override
+        if denuvo_removed_override(aid, str(slug or slugify(name) or "").strip().lower()):
+            return True
+    except Exception:
+        pass
     if aid in _DENUVO_REMOVED_APPIDS or aid in _PROTECTION_BY_APPID and "removed" in _PROTECTION_BY_APPID[aid].lower():
         return True
     blob = f"{protection} {status_key} {slug} {name}"
@@ -303,6 +316,11 @@ def _rewrite_removed_protection(protection: str) -> str:
 
 def _apply_protection_override(parsed: dict | None, name: str = "", app_id=None, slug: str = "") -> dict | None:
     result = dict(parsed or {})
+    try:
+        from sff.network.protection_taxonomy import clean_protection_text
+        result["protection"] = clean_protection_text(result.get("protection") or "")
+    except Exception:
+        pass
     override = _protection_override(name, app_id, slug or result.get("slug") or "")
     if override:
         result["protection"] = override

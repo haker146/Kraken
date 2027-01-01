@@ -66,19 +66,10 @@ webui_react_dir = os.path.join(spec_root, 'sff', 'webui_react')
 if os.path.exists(webui_react_dir):
     datas.append((webui_react_dir, 'sff/webui_react'))
 
-# Legacy Web UI assets (HTML/CSS/JS)
-webui_dir = os.path.join(spec_root, 'sff', 'webui')
-if os.path.exists(webui_dir):
-    datas.append((webui_dir, 'sff/webui'))
-
-# Lua / depot keys
+# Lua / depot keys (includes fallback_depotkeys.json)
 lua_dir = os.path.join(spec_root, 'sff', 'lua')
 if os.path.exists(lua_dir):
     datas.append((lua_dir, 'sff/lua'))
-
-fallback_db = os.path.join(spec_root, 'sff', 'lua', 'fallback_depotkeys.json')
-if os.path.exists(fallback_db):
-    datas.append((fallback_db, 'sff/lua'))
 
 c_dir = os.path.join(spec_root, 'c')
 if os.path.exists(c_dir):

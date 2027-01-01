@@ -14,7 +14,8 @@
 .theme-scanlines,
 .theme-grain,
 .theme-rain,
-.theme-particles {
+.theme-particles,
+.theme-chroma {
   position: absolute;
   inset: 0;
 }
@@ -24,15 +25,15 @@
   height: 100%;
   object-fit: cover;
   object-position: center 30%;
-  opacity: 0.32;
-  filter: blur(18px) saturate(1.15);
-  transform: scale(1.12);
+  opacity: 0.5;
+  filter: blur(8px) saturate(1.2);
+  transform: scale(1.08);
   animation: theme-kenburns 42s ease-in-out infinite alternate;
 }
-.theme-fx-cyberpunk .theme-fx-backdrop img { opacity: 0.3; filter: blur(16px) saturate(1.35) contrast(1.08); }
-.theme-fx-rdr2 .theme-fx-backdrop img { opacity: 0.34; filter: blur(20px) saturate(1.05) sepia(0.28); }
-.theme-fx-indiana .theme-fx-backdrop img { opacity: 0.3; filter: blur(18px) saturate(1.2) sepia(0.18); }
-.theme-fx-hogwarts .theme-fx-backdrop img { opacity: 0.26; filter: blur(22px) saturate(1.1); }
+.theme-fx-cyberpunk .theme-fx-backdrop img { opacity: 0.52; filter: blur(6px) saturate(1.45) contrast(1.12); }
+.theme-fx-rdr2 .theme-fx-backdrop img { opacity: 0.48; filter: blur(8px) saturate(0.95) sepia(0.42); }
+.theme-fx-indiana .theme-fx-backdrop img { opacity: 0.55; filter: blur(6px) saturate(1.25); }
+.theme-fx-hogwarts .theme-fx-backdrop img { opacity: 0.46; filter: blur(8px) saturate(1.15); }
 
 .theme-fx-wash {
   background:
@@ -108,14 +109,27 @@
 
 .theme-dust {
   bottom: 8%;
-  background: rgba(232, 184, 109, 0.55);
-  box-shadow: 0 0 6px rgba(232, 184, 109, 0.35);
+  background: rgba(212, 137, 58, 0.5);
+  box-shadow: 0 0 6px rgba(212, 137, 58, 0.28);
   animation-name: theme-dust;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
 }
-.theme-fx-indiana .theme-dust {
-  background: rgba(224, 192, 104, 0.5);
+
+.theme-sand {
+  bottom: 6%;
+  background: rgba(196, 165, 116, 0.7);
+  box-shadow: 0 0 8px rgba(196, 92, 38, 0.35);
+  animation-name: theme-dust;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.theme-chroma {
+  background:
+    linear-gradient(90deg, rgba(252, 238, 10, 0.08), transparent 18%, transparent 82%, rgba(0, 240, 255, 0.1));
+  mix-blend-mode: screen;
+  pointer-events: none;
 }
 
 .theme-drop {
@@ -141,10 +155,10 @@
 .theme-scanlines {
   background: repeating-linear-gradient(
     0deg,
-    rgba(0, 0, 0, 0.22) 0 1px,
+    rgba(0, 0, 0, 0.32) 0 1px,
     transparent 1px 3px
   );
-  opacity: 0.28;
+  opacity: 0.42;
   mix-blend-mode: multiply;
   animation: theme-flicker 5s steps(2) infinite;
 }

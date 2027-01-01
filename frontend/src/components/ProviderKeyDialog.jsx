@@ -5,7 +5,7 @@ import { useAppStore } from '../store/useAppStore';
 import './ProviderKeyDialog.css';
 
 const FALLBACK_PAGES = {
-  Hubcap: 'https://hubcap.pages.dev',
+  Hubcap: 'https://hubcapmanifest.com/api-keys/stats',
   Ryuu: 'https://generator.ryuu.lol',
   DepotBox: 'https://depotbox.org',
 };
@@ -43,10 +43,10 @@ export default function ProviderKeyDialog() {
     <div className="pk-overlay" onClick={() => setInvalid([])}>
       <div className="pk-card" onClick={e => e.stopPropagation()}>
         <div className="pk-icon"><AlertTriangle size={18} /></div>
-        <h3>API key expired</h3>
+        <h3>API key rejected</h3>
         <p>
-          {invalid.join(', ')} failed. Empty downloads are treated as failures.
-          Kraken will keep using {fallback} instead of asking you to paste a key in a loop.
+          {invalid.join(', ')} returned 401/403. If the key still works on the provider site, dismiss this and try again — empty downloads are no longer treated as an expired key.
+          Kraken will keep using {fallback} until you update the key.
         </p>
         <div className="pk-keys">
           {invalid.map((name) => (

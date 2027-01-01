@@ -54,19 +54,27 @@ logger = logging.getLogger(__name__)
 from sff.gui.bridges.cloudsaves_bridge import (
     _bridge_backup_all_save_locations,
     _bridge_backup_cloud_save,
+    _bridge_backup_game_saves,
+    _bridge_detect_game_saves,
+    _bridge_dismiss_save_restore,
     _bridge_gdrive_authorize,
     _bridge_gdrive_status,
     _bridge_get_custom_save_paths,
+    _bridge_get_save_sync_state,
+    _bridge_list_save_restore_offers,
     _bridge_rclone_backup_save,
     _bridge_rclone_list_remotes,
     _bridge_rclone_open_config,
     _bridge_rclone_test_remote,
     _bridge_restore_cloud_save,
+    _bridge_restore_game_saves,
     _bridge_restore_save_location,
+    _bridge_run_save_sync,
     _bridge_scan_all_save_locations,
     _bridge_scan_backup_root,
     _bridge_scan_cloud_games,
-    _bridge_set_custom_save_path
+    _bridge_set_custom_save_path,
+    _bridge_set_game_save_sync,
 )
 from sff.gui.bridges.download_bridge import (
     _bridge_apply_auto_update_default,
@@ -91,9 +99,12 @@ from sff.gui.bridges.game_bridge import (
     _bridge_extract_vdf_keys,
     _bridge_fix_game,
     _bridge_generate_gbe_token,
+    _bridge_get_game_unlock_mode,
+    _bridge_get_lua_dlc_state,
     _bridge_revert_game,
     _bridge_run_game_action,
     _bridge_run_game_action_outside,
+    _bridge_set_game_unlock_mode,
     _bridge_validate_game_files
 )
 from sff.gui.bridges.misc_bridge import (
@@ -204,6 +215,7 @@ from sff.gui.bridges.store_bridge import (
     _bridge_connect_store,
     _bridge_get_catalog_status,
     _bridge_get_kraken_favorites,
+    _bridge_get_kraken_watchlist,
     _bridge_get_kraken_recent,
     _bridge_get_steam_client_status,
     _bridge_get_store_game_details,
@@ -212,8 +224,10 @@ from sff.gui.bridges.store_bridge import (
     _bridge_suggest_store_games,
     _bridge_refresh_store_metadata,
     _bridge_search_games,
+    _bridge_get_store_front,
     _bridge_search_games_file,
     _bridge_set_kraken_favorite,
+    _bridge_set_kraken_watch,
     _bridge_set_whats_new_seen,
     _bridge_store_disconnect,
     _bridge_update_store_lists,
@@ -351,6 +365,11 @@ def _collect_steamidra_managed_sources(steam_path, saved_lua_root=None) -> dict[
 def _prefetch_crack_buildids():
     from sff.network.crack_catalog import prefetch
     prefetch()
+    try:
+        from sff.game.watchlist import scan_new_packs
+        return scan_new_packs()
+    except Exception:
+        return []
 
 
 def _prefetch_home_feed():
@@ -500,31 +519,8 @@ def _guess_archive_name(href, filename=""):
 
 def _download_crack_archive(href, filename, tmp_dir):
     """Download a catalog fix. Pixeldrain when the URL matches, otherwise HTTP."""
-    from pathlib import Path as _P
-    href = str(href or "").strip()
-    tmp_dir = _P(tmp_dir)
-    tmp_dir.mkdir(parents=True, exist_ok=True)
-    if not href:
-        return None
-    from sff.network.pixeldrain import _extract_pixeldrain_id, download_pixeldrain
-    file_id = _extract_pixeldrain_id(href)
-    if file_id:
-        return download_pixeldrain(file_id, tmp_dir)
-    from sff.network.http_utils import download_to_path
-    dest = tmp_dir / _guess_archive_name(href, filename)
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-        "Accept": "*/*",
-        "Referer": "https://cin.re/",
-    }
-    ok = download_to_path(href, dest, headers=headers, timeout=180.0)
-    if not ok or not dest.exists() or dest.stat().st_size < 64:
-        return None
-    head = dest.read_bytes()[:32].lstrip()
-    if head.startswith(b"<") or head.lower().startswith(b"<!doctype"):
-        dest.unlink(missing_ok=True)
-        return None
-    return dest
+    from sff.game.crack_apply import download_crack_archive
+    return download_crack_archive(href, filename, tmp_dir)
 
 
 def _find_crack_entry(game_name, app_id=None):
@@ -616,7 +612,11 @@ class WebBridge(QObject):
         # Network prefetches must never run on Qt's GUI thread.  The old
         # singleShot called the HTTP function directly and could stall every
         # paint/input event for the full request timeout.
-        QTimer.singleShot(4000, lambda: self._run_async(_prefetch_crack_buildids))
+        QTimer.singleShot(4000, self._scan_watchlist_packs)
+        self._watchlist_timer = QTimer(self)
+        self._watchlist_timer.setInterval(15 * 60 * 1000)
+        self._watchlist_timer.timeout.connect(self._scan_watchlist_packs)
+        self._watchlist_timer.start()
         QTimer.singleShot(50, lambda: self._run_async(_prefetch_home_feed))
         QTimer.singleShot(3500, self._probe_provider_keys)
         try:
@@ -742,18 +742,48 @@ class WebBridge(QObject):
         thread.start()
 
     _TOAST_TASKS = {
-        "crack_apply", "download_fastest", "download_ddmod", "download_dlc",
+        "crack_apply", "crack_rollback", "download_fastest", "download_ddmod", "download_dlc",
         "download_older_auto", "steam_auto", "steamstub", "validate_files",
         "cloud_backup", "cloud_restore", "lua_migration", "lure_fix",
-        "update_check",
+        "update_check", "game_unlock_mode", "make_playable",
+        "save_sync", "backup_game_saves", "restore_game_saves",
     }
 
-    def _emit_ui_notification(self, title, message, kind="info"):
+    def _emit_ui_notification(self, title, message, kind="info", app_id=""):
         try:
-            self.ui_notification.emit(json.dumps({
+            payload = {
                 "title": str(title or "Kraken"),
                 "message": str(message or ""),
                 "kind": str(kind or "info"),
+            }
+            aid = str(app_id or "").strip()
+            if aid:
+                payload["app_id"] = aid
+            self.ui_notification.emit(json.dumps(payload))
+        except Exception:
+            pass
+
+    def _scan_watchlist_packs(self):
+        def _on_done(hits):
+            for hit in hits or []:
+                if not isinstance(hit, dict):
+                    continue
+                name = str(hit.get("name") or f"App {hit.get('app_id')}")
+                arrived = bool(hit.get("new_pack"))
+                self._emit_ui_notification(
+                    "Pack available" if arrived else "New pack",
+                    f"{name} — open Game Hub to apply.",
+                    "success",
+                    hit.get("app_id") or "",
+                )
+
+        self._run_async(_prefetch_crack_buildids, on_done=_on_done)
+
+    def _emit_task_progress(self, task_name, status=""):
+        try:
+            self.task_progress.emit(json.dumps({
+                "task": task_name,
+                "status": str(status or ""),
             }))
         except Exception:
             pass
@@ -980,6 +1010,9 @@ class WebBridge(QObject):
     @pyqtSlot(str, int, int, str, str, str)
     def search_games(self, query, offset, per_page, sort_by='updated', tag='', request_id=''):
         return _bridge_search_games(self, query, offset, per_page, sort_by, tag, request_id)
+    @pyqtSlot()
+    def get_store_front(self):
+        return _bridge_get_store_front(self)
     @pyqtSlot(str)
     @pyqtSlot(str, str)
     def get_store_game_details(self, app_id, language=""):
@@ -1002,6 +1035,13 @@ class WebBridge(QObject):
     @pyqtSlot(str, bool, result=str)
     def set_kraken_favorite(self, app_id, enabled):
         return _bridge_set_kraken_favorite(self, app_id, enabled)
+    @pyqtSlot(result=str)
+    def get_kraken_watchlist(self):
+        return _bridge_get_kraken_watchlist(self)
+    @pyqtSlot(str, bool, result=str)
+    @pyqtSlot(str, bool, str, result=str)
+    def set_kraken_watch(self, app_id, enabled, game_name=""):
+        return _bridge_set_kraken_watch(self, app_id, enabled, game_name)
     @pyqtSlot(result=str)
     def get_kraken_recent(self):
         return _bridge_get_kraken_recent(self)
@@ -1745,42 +1785,13 @@ class WebBridge(QObject):
         return _bridge_refresh_game_branches(self, app_id)
     @pyqtSlot(str, str, result=str)
     def get_crack_info(self, app_id, game_name):
-        """Return catalog info for a game + whether its crack build id
-        matches the latest public build id. Memory-only, instant."""
-        entry = _find_crack_entry(game_name, app_id)
-        latest = _latest_public_buildid_from_cache(app_id)
-        acf = _acf_state_for_app(self._steam_path, app_id)
-        installed_bid = acf.get("buildid") or ""
-        installed = bool(acf.get("installed") or self._find_installed_game_dir(app_id))
-        if not entry:
-            return json.dumps({
-                "found": False,
-                "latest_buildid": latest,
-                "installed": installed,
-                "installed_buildid": installed_bid,
-            })
-        fix = _pick_crack_fix(entry, installed_bid)
-        from sff.network.crack_catalog import _fix_buildid, has_href_for_build
-        crack_bid = _fix_buildid(fix, str(entry.get("buildid", "") or ""))
-        match = None
-        if latest and crack_bid:
-            match = (latest == crack_bid)
-        href_this = has_href_for_build(entry, installed_bid) if installed_bid else bool(fix and fix.get("href"))
-        return json.dumps({
-            "found": True,
-            "name": entry.get("name", ""),
-            "crack_buildid": crack_bid,
-            "latest_buildid": latest,
-            "installed_buildid": installed_bid,
-            "match_latest": match,
-            "match_installed": bool(installed_bid and crack_bid and installed_bid == crack_bid),
-            "fix": fix,
-            "can_install": bool(fix and fix.get("href")),
-            "can_install_this_build": href_this,
-            "installed": installed,
-            "source_crack": entry.get("source_crack", [])[:1],
-            "original_download": entry.get("original_download", [])[:1],
-        })
+        """Catalog + PCGW/Steam DRM + fingerprint. Same protection as UnlockRecipe."""
+        from sff.network.crack_status import build_crack_status
+        data = build_crack_status(
+            app_id, game_name, self._steam_path, live=False, fingerprint=True,
+        )
+        data["found"] = bool(data.get("catalog_found") or data.get("scene_release_exists"))
+        return json.dumps(data)
 
     @pyqtSlot(str, str, result=str)
     def get_unlock_recipe(self, app_id, game_name=""):
@@ -1789,37 +1800,99 @@ class WebBridge(QObject):
             _bridge_lumacore_check_update,
             _bridge_steam_updates_get_state,
         )
-        acf = _acf_state_for_app(self._steam_path, app_id)
-        lua_path = _lua_path_for_app(self._steam_path, app_id)
-        installed_bid = acf.get("buildid") or ""
-        entry = _find_crack_entry(game_name, app_id)
-        fix = _pick_crack_fix(entry, installed_bid) if entry else None
-        from sff.network.crack_catalog import _fix_buildid, has_href_for_build
-        crack_bid = _fix_buildid(fix, str((entry or {}).get("buildid") or "")) if entry else ""
+        from sff.network.crack_status import build_crack_status
+        data = build_crack_status(
+            app_id, game_name, self._steam_path, live=False, fingerprint=True,
+        )
         try:
             luma = json.loads(_bridge_lumacore_check_update(self, "") or "{}")
         except Exception:
             luma = {}
         if not isinstance(luma, dict):
             luma = {}
-        return json.dumps({
-            "app_id": str(app_id or ""),
-            "lua": bool(lua_path),
-            "lua_path": lua_path,
-            "installed": bool(acf.get("installed")),
-            "installed_buildid": installed_bid,
-            "install_path": acf.get("path") or "",
-            "crack_buildid": crack_bid,
-            "match_installed": bool(installed_bid and crack_bid and installed_bid == crack_bid),
-            "can_install": bool(fix and fix.get("href")),
-            "can_install_this_build": has_href_for_build(entry, installed_bid) if entry and installed_bid else bool(fix and fix.get("href")),
-            "fix": fix,
-            "lumacore_installed": bool(luma.get("installed")),
-            "lumacore_version": str(luma.get("installed") or ""),
-            "lumacore_latest": str(luma.get("latest") or ""),
-            "lumacore_update": bool(luma.get("update_available")),
-            "steam_updates": _bridge_steam_updates_get_state(self),
-        })
+        data["lumacore_installed"] = bool(luma.get("installed") or data.get("lumacore_installed"))
+        data["lumacore_version"] = str(luma.get("installed") or data.get("lumacore_version") or "")
+        data["lumacore_latest"] = str(luma.get("latest") or "")
+        data["lumacore_update"] = bool(luma.get("update_available"))
+        data["steam_updates"] = _bridge_steam_updates_get_state(self)
+        try:
+            from sff.game.unlock_mode import inspect
+            from sff.game.unlock_platform import classify
+            game_dir = data.get("install_path") or ""
+            unlock = inspect(self._steam_path, app_id, Path(game_dir) if game_dir else None)
+            data["unlock_mode"] = unlock
+            data["platform"] = classify(data, unlock)
+        except Exception:
+            data["platform"] = {}
+        return json.dumps(data)
+
+    @pyqtSlot(str, str)
+    def explain_drm(self, app_id, game_name=""):
+        """Gemini (or fallback) Polish explanation when protection sources conflict."""
+        def _do():
+            from sff.network.crack_status import build_crack_status
+            from sff.network.protection_ai import explain_conflict
+            data = build_crack_status(
+                app_id, game_name, self._steam_path, live=False, fingerprint=True,
+            )
+            prose = explain_conflict(data) or {}
+            return {
+                "app_id": str(app_id or ""),
+                "ok": bool(prose.get("summary")),
+                **prose,
+                "protection": data.get("protection") or data.get("drm") or "",
+                "denuvo_removed": bool(data.get("denuvo_removed")),
+                "protection_conflict": bool(data.get("protection_conflict")),
+                "fingerprint": data.get("fingerprint") or {},
+            }
+
+        def _on_done(res):
+            payload = res if isinstance(res, dict) else {}
+            self._emit_task_result("explain_drm", True, payload.get("summary") or "", **payload)
+
+        self._run_async(
+            _do,
+            on_done=_on_done,
+            on_error=lambda e: self._emit_task_result("explain_drm", False, str(e), app_id=app_id),
+        )
+
+    @pyqtSlot(str)
+    def ask_kraken_assistant(self, raw):
+        """Chat turn: catalog/PCGW/Steam evidence. JSON payload keeps last app_id."""
+        blob = {}
+        try:
+            if str(raw or "").lstrip().startswith("{"):
+                blob = json.loads(raw)
+        except Exception:
+            blob = {}
+        query = str((blob or {}).get("query") or raw or "")
+        last_app_id = str((blob or {}).get("app_id") or "")
+        history = (blob or {}).get("history") or []
+
+        def _do():
+            from sff.network.kraken_assistant import ask
+            return ask(
+                query,
+                self._steam_path,
+                progress=lambda msg: self._emit_task_progress("kraken_assistant", msg),
+                last_app_id=last_app_id,
+                history=history if isinstance(history, list) else [],
+            )
+
+        def _on_done(res):
+            payload = res if isinstance(res, dict) else {"ok": False, "message": str(res)}
+            self._emit_task_result(
+                "kraken_assistant",
+                bool(payload.get("ok")),
+                payload.get("message") or (payload.get("prose") or {}).get("verdict") or "",
+                **{k: v for k, v in payload.items() if k not in ("ok",)},
+            )
+
+        self._run_async(
+            _do,
+            on_done=_on_done,
+            on_error=lambda e: self._emit_task_result("kraken_assistant", False, str(e)),
+        )
 
     @pyqtSlot(str)
     def dev_console_exec(self, raw_cmd):
@@ -1850,61 +1923,12 @@ class WebBridge(QObject):
 
     @pyqtSlot(str, str)
     def get_crack_status(self, app_id, game_name):
-        """isitcracked.com status + cin.re catalog (build + installable fix)."""
+        """Unified crack document: catalog + scrape + local fingerprint + apply state."""
         def _do():
-            from sff.network.isitcracked import lookup_game
-            from sff.network.crack_catalog import prefetch
-            prefetch()
-            ic = lookup_game(game_name, app_id) or {}
-            acf = _acf_state_for_app(self._steam_path, app_id)
-            installed_bid = acf.get("buildid") or ""
-            entry = _find_crack_entry(game_name, app_id)
-            fix = _pick_crack_fix(entry, installed_bid) if entry else None
-            latest = _latest_public_buildid_from_cache(app_id)
-            from sff.network.crack_catalog import _fix_buildid, has_href_for_build
-            crack_bid = _fix_buildid(fix, str((entry or {}).get("buildid") or "")) if entry else ""
-            status = str(ic.get("status") or "")
-            status_key = str(ic.get("status_key") or status).lower().replace(" ", "-")
-            protection = str(ic.get("protection") or "").strip()
-            slug = ic.get("slug") or ""
-            denuvo_removed = bool(ic.get("denuvo_removed") or (entry or {}).get("denuvo_removed"))
-            if not denuvo_removed:
-                try:
-                    from sff.network.isitcracked import denuvo_removed_by_developer
-                    denuvo_removed = denuvo_removed_by_developer(
-                        game_name, app_id, protection, status_key, slug
-                    )
-                except Exception:
-                    denuvo_removed = False
-            if denuvo_removed and "removed" not in protection.lower():
-                protection = "Denuvo removed by developer"
-            cracked = status_key in ("cracked", "drm-free", "drmfree")
-            url = ic.get("url") or (f"https://isitcracked.com/game/{slug}" if slug else "")
-            return {
-                "app_id": app_id,
-                "status": status,
-                "status_key": status_key,
-                "cracked": cracked,
-                "denuvo_removed": denuvo_removed,
-                "protection": protection,
-                "url": url,
-                "days": ic.get("days") or "",
-                "scene_group": ic.get("scene_group") or "",
-                "crack_date": ic.get("crack_date") or "",
-                "catalog_found": bool(entry),
-                "crack_buildid": crack_bid,
-                "latest_buildid": latest or "",
-                "installed_buildid": installed_bid,
-                "match_latest": bool(latest and crack_bid and str(latest) == crack_bid),
-                "match_installed": bool(installed_bid and crack_bid and installed_bid == crack_bid),
-                "fix": fix,
-                "can_install": bool(fix and fix.get("href")),
-                "can_install_this_build": has_href_for_build(entry, installed_bid) if entry and installed_bid else bool(fix and fix.get("href")),
-                "installed": bool(acf.get("installed") or self._find_installed_game_dir(app_id)),
-                "source_crack": (entry or {}).get("source_crack") or [],
-                "original_download": (entry or {}).get("original_download") or [],
-                "name": (entry or {}).get("name") or game_name,
-            }
+            from sff.network.crack_status import build_crack_status
+            return build_crack_status(
+                app_id, game_name, self._steam_path, live=True, fingerprint=True,
+            )
 
         def _on_done(res):
             self._emit_task_result("crack_status", True, "", **(res or {"app_id": app_id}))
@@ -1932,103 +1956,431 @@ class WebBridge(QObject):
         if p.exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
 
+    def _resolve_catalog_pack(self, app_id, game_name, href=""):
+        from sff.game.crack_apply import cracks_dir, download_crack_archive, passwords_for
+        from sff.network.crack_catalog import prefetch, _fix_buildid
+
+        prefetch()
+        resolved_name = str(game_name or "").strip()
+        if not resolved_name or resolved_name.lower().startswith("app "):
+            acf = _acf_state_for_app(self._steam_path, app_id)
+            resolved_name = acf.get("name") or resolved_name
+        acf = _acf_state_for_app(self._steam_path, app_id)
+        installed_bid = acf.get("buildid") or ""
+        override = str(href or "").strip()
+        if override:
+            fix = {"href": override, "filename": ""}
+            entry = {"buildid": installed_bid, "fixes": [fix]}
+        else:
+            entry = _find_crack_entry(resolved_name, app_id)
+            if not entry:
+                return {"ok": False, "msg": "No crack in the catalog for this game."}
+            fix = _pick_crack_fix(entry, installed_bid)
+            if not fix or not fix.get("href"):
+                bid = installed_bid or str(entry.get("buildid") or "")
+                return {
+                    "ok": False,
+                    "msg": (
+                        f"No downloadable crack file listed for build {bid} in the catalog."
+                        if bid else "No downloadable crack file listed for this game."
+                    ),
+                }
+        dest_dir = cracks_dir(app_id, resolved_name)
+        archive = download_crack_archive(
+            fix.get("href", ""),
+            fix.get("filename") or "",
+            dest_dir,
+            mirrors=fix.get("mirrors") or [],
+        )
+        if archive is None:
+            return {"ok": False, "msg": "Crack download failed. The catalog link may be down."}
+        bid = _fix_buildid(fix, str(entry.get("buildid") or ""))
+        return {
+            "ok": True,
+            "fix": fix,
+            "entry": entry,
+            "archive": archive,
+            "dest_dir": dest_dir,
+            "installed_bid": installed_bid,
+            "crack_bid": bid,
+            "game_dir": acf.get("path") or "",
+            "resolved_name": resolved_name,
+            "passwords": passwords_for(fix, entry),
+        }
+
+    def _emit_crack_apply(self, app_id, result):
+        result = result or {}
+        self._emit_task_result(
+            "crack_apply",
+            bool(result.get("ok")),
+            str(result.get("msg") or ""),
+            app_id=app_id,
+            saved_path=result.get("path") or "",
+            saved_file=result.get("file") or "",
+            code=result.get("code") or "",
+            size_mb=result.get("size_mb") or 0,
+            limit_mb=result.get("limit_mb") or 0,
+            preview=result.get("preview") or {},
+            backup_zip=result.get("backup_zip") or "",
+            conflict=result.get("conflict"),
+            hash_check=result.get("hash_check"),
+        )
+
     @pyqtSlot(str, str)
     @pyqtSlot(str, str, str)
     def apply_game_crack(self, app_id, game_name, href=""):
-        """Download the crack archive into Kraken/cracks — do not unpack into the game."""
+        """Download the crack archive into Kraken/cracks (does not inject)."""
         if not app_id or not app_id.strip().isdigit():
             self._emit_task_result("crack_apply", False, f"Invalid App ID: '{app_id}'", app_id=app_id)
             return
 
         def _do():
-            try:
-                self.download_progress.emit(json.dumps({
-                    "app_id": app_id, "status": "Looking up crack...", "progress": 5
-                }))
-                resolved_name = str(game_name or "").strip()
-                if not resolved_name or resolved_name.lower().startswith("app "):
-                    try:
-                        from sff.core.storage.vdf import get_steam_libs, vdf_load
-                        for _lib in get_steam_libs(self._steam_path) if self._steam_path else []:
-                            _acf = _lib / "steamapps" / f"appmanifest_{app_id}.acf"
-                            if _acf.is_file():
-                                resolved_name = str(vdf_load(_acf).get("AppState", {}).get("name", "") or "")
-                                break
-                    except Exception:
-                        pass
-                from sff.network.crack_catalog import prefetch
-                prefetch()
-                installed_bid = _acf_state_for_app(self._steam_path, app_id).get("buildid") or ""
-                override = str(href or "").strip()
-                if override:
-                    fix = {"href": override, "filename": ""}
-                    entry = {"buildid": installed_bid, "fixes": [fix]}
-                else:
-                    entry = _find_crack_entry(resolved_name, app_id)
-                    if not entry:
-                        return {"ok": False, "msg": "No crack in the catalog for this game."}
-                    fix = _pick_crack_fix(entry, installed_bid)
-                    if not fix or not fix.get("href"):
-                        bid = installed_bid or str(entry.get("buildid") or "")
-                        if bid:
-                            return {
-                                "ok": False,
-                                "msg": f"No downloadable crack file listed for build {bid} in the catalog.",
-                            }
-                        return {"ok": False, "msg": "No downloadable crack file listed for this game."}
+            from sff.game.crack_apply import size_report
+            self.download_progress.emit(json.dumps({
+                "app_id": app_id, "status": "Looking up crack...", "progress": 5
+            }))
+            pack = self._resolve_catalog_pack(app_id, game_name, href)
+            if not pack.get("ok"):
+                return pack
+            archive = pack["archive"]
+            report = size_report(archive)
+            self.download_progress.emit(json.dumps({
+                "app_id": app_id, "status": "Saved to Kraken/cracks", "progress": 100
+            }))
+            suffix = f" (build {pack.get('crack_bid')})" if pack.get("crack_bid") else ""
+            if report["oversized"]:
+                return {
+                    "ok": False,
+                    "code": "oversized",
+                    "msg": (
+                        f"Downloaded file is {report['size_mb']:.0f} MB (limit {report['limit_mb']} MB). "
+                        "That often means a full dump, not a crack pack. File was kept — confirm to continue."
+                    ),
+                    "path": str(pack["dest_dir"]),
+                    "file": str(archive),
+                    **report,
+                }
+            return {
+                "ok": True,
+                "msg": f"Crack saved to {pack['dest_dir']}{suffix}. Preview and apply it into the game folder from the Crack tab.",
+                "path": str(pack["dest_dir"]),
+                "file": str(archive),
+                **report,
+            }
 
-                dest_dir = self._kraken_cracks_dir(app_id, resolved_name)
-                label = fix.get("filename") or fix.get("href")
-                self.download_progress.emit(json.dumps({
-                    "app_id": app_id, "status": f"Downloading crack: {label}", "progress": 30
-                }))
-                archive = _download_crack_archive(fix.get("href", ""), fix.get("filename") or "", dest_dir)
-                if archive is None:
-                    return {"ok": False, "msg": "Crack download failed. The catalog link may be down."}
-                size_mb = archive.stat().st_size / (1024 * 1024)
-                if size_mb >= 80:
-                    try:
-                        archive.unlink()
-                    except Exception:
-                        pass
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_crack_apply(app_id, result if isinstance(result, dict) else {"ok": False, "msg": str(result)}),
+            on_error=lambda e: self._emit_task_result("crack_apply", False, str(e), app_id=app_id),
+        )
+
+    @pyqtSlot(str, str)
+    @pyqtSlot(str, str, str)
+    def preview_crack_apply(self, app_id, game_name, href=""):
+        if not app_id or not str(app_id).strip().isdigit():
+            self._emit_task_result("crack_apply", False, f"Invalid App ID: '{app_id}'", app_id=app_id)
+            return
+
+        def _do():
+            from sff.game.crack_apply import preview_apply, size_report, verify_against_game
+            pack = self._resolve_catalog_pack(app_id, game_name, href)
+            if not pack.get("ok"):
+                return pack
+            report = size_report(pack["archive"])
+            preview = preview_apply(pack["archive"], pack.get("game_dir"), pack.get("passwords"))
+            hash_check = None
+            targets = (pack.get("fix") or {}).get("target_hashes")
+            if targets and pack.get("game_dir"):
+                hash_check = verify_against_game(pack["game_dir"], targets)
+            msg = f"{len(preview.get('files') or [])} files ready to write."
+            if hash_check and hash_check.get("build_mismatch"):
+                msg = "Exe hashes do not match this pack — it is for another build."
+            return {
+                "ok": True,
+                "code": "preview",
+                "msg": msg,
+                "path": str(pack["dest_dir"]),
+                "file": str(pack["archive"]),
+                "preview": preview,
+                "conflict": preview.get("conflict"),
+                "hash_check": hash_check,
+                **report,
+            }
+
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_crack_apply(app_id, result if isinstance(result, dict) else {"ok": False, "msg": str(result)}),
+            on_error=lambda e: self._emit_task_result("crack_apply", False, str(e), app_id=app_id),
+        )
+
+    @pyqtSlot(str)
+    def commit_crack_apply(self, payload_json):
+        try:
+            payload = json.loads(payload_json or "{}")
+        except Exception:
+            payload = {}
+        app_id = str(payload.get("app_id") or "").strip()
+        game_name = str(payload.get("game_name") or "")
+        href = str(payload.get("href") or "")
+        force_large = bool(payload.get("force_large"))
+        pin = payload.get("pin", True)
+        if not app_id.isdigit():
+            self._emit_task_result("crack_apply", False, f"Invalid App ID: '{app_id}'", app_id=app_id)
+            return
+
+        def _do():
+            from sff.game.crack_apply import apply_to_game, size_report, verify_against_game
+            pack = self._resolve_catalog_pack(app_id, game_name, href)
+            if not pack.get("ok"):
+                return pack
+            if not pack.get("game_dir"):
+                return {"ok": False, "msg": "Game is not installed — cannot apply into the folder."}
+            report = size_report(pack["archive"])
+            if report["oversized"] and not force_large:
+                return {
+                    "ok": False,
+                    "code": "oversized",
+                    "msg": (
+                        f"File is {report['size_mb']:.0f} MB (limit {report['limit_mb']} MB). "
+                        "Confirm if this really is a crack pack."
+                    ),
+                    "path": str(pack["dest_dir"]),
+                    "file": str(pack["archive"]),
+                    **report,
+                }
+            try:
+                from sff.game.unlock_platform import backup_saves_for_unlock
+                self._emit_task_progress("crack_apply", "Backup zapisów…")
+                backup_saves_for_unlock(app_id, game_name, self._steam_path)
+            except Exception:
+                pass
+            targets = (pack.get("fix") or {}).get("target_hashes")
+            if targets:
+                check = verify_against_game(pack["game_dir"], targets)
+                if check.get("build_mismatch"):
                     return {
                         "ok": False,
-                        "msg": (
-                            f"Downloaded file is {size_mb:.0f} MB — that looks like a full game dump, "
-                            "not a crack-only pack. Not keeping it."
-                        ),
+                        "code": "hash_mismatch",
+                        "msg": "Installed exe hashes do not match this pack. It is for another build — downgrade first.",
+                        "hash_check": check,
+                        "path": str(pack["dest_dir"]),
+                        "file": str(pack["archive"]),
                     }
-                self.download_progress.emit(json.dumps({
-                    "app_id": app_id, "status": "Saved to Kraken/cracks", "progress": 100
-                }))
-                from sff.network.crack_catalog import _fix_buildid
-                bid = _fix_buildid(fix, str(entry.get("buildid") or ""))
-                suffix = f" (build {bid})" if bid else ""
-                return {
-                    "ok": True,
-                    "msg": f"Crack saved to {dest_dir}{suffix}. Unpack it and apply it in the game folder yourself.",
-                    "path": str(dest_dir),
-                    "file": str(archive),
-                }
-            except Exception as exc:
-                logger.exception("apply_game_crack failed for %s: %s", app_id, exc)
-                return {"ok": False, "msg": f"Crack download failed: {exc}"}
+            applied = apply_to_game(
+                pack["archive"],
+                pack["game_dir"],
+                app_id,
+                passwords=pack.get("passwords"),
+                buildid=pack.get("installed_bid") or pack.get("crack_bid") or "",
+                target_hashes=targets,
+                href=(pack.get("fix") or {}).get("href") or "",
+            )
+            if applied.get("ok") and pin:
+                try:
+                    from sff.gui.bridges.misc_bridge import _bridge_set_game_auto_update
+                    _bridge_set_game_auto_update(self, app_id, False)
+                except Exception:
+                    pass
+                try:
+                    from sff.game.crack_state import save as save_state
+                    save_state(app_id, {
+                        "pinned": True,
+                        "pinned_buildid": pack.get("installed_bid") or pack.get("crack_bid") or "",
+                    })
+                except Exception:
+                    pass
+            applied["path"] = str(pack["dest_dir"])
+            applied["file"] = str(pack["archive"])
+            return applied
+
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_crack_apply(app_id, result if isinstance(result, dict) else {"ok": False, "msg": str(result)}),
+            on_error=lambda e: self._emit_task_result("crack_apply", False, str(e), app_id=app_id),
+        )
+
+    @pyqtSlot(str)
+    def rollback_crack_apply(self, app_id):
+        def _do():
+            from sff.game.crack_apply import rollback
+            acf = _acf_state_for_app(self._steam_path, app_id)
+            if not acf.get("path"):
+                return {"ok": False, "msg": "Game folder not found."}
+            return rollback(app_id, acf["path"])
 
         def _on_done(result):
-            if isinstance(result, dict):
-                self._emit_task_result(
-                    "crack_apply",
-                    bool(result.get("ok")),
-                    str(result.get("msg") or ""),
-                    app_id=app_id,
-                    saved_path=result.get("path") or "",
-                    saved_file=result.get("file") or "",
-                )
-                return
-            ok, msg = (result if isinstance(result, tuple) else (result is True, str(result)))
-            self._emit_task_result("crack_apply", bool(ok), str(msg), app_id=app_id)
+            result = result or {}
+            self._emit_task_result(
+                "crack_rollback",
+                bool(result.get("ok")),
+                str(result.get("msg") or ""),
+                app_id=app_id,
+            )
 
-        self._run_async(_do, on_done=_on_done, on_error=lambda e: self._emit_task_result("crack_apply", False, str(e), app_id=app_id))
+        self._run_async(_do, on_done=_on_done, on_error=lambda e: self._emit_task_result("crack_rollback", False, str(e), app_id=app_id))
+
+    @pyqtSlot(str, str)
+    def make_game_playable(self, app_id, game_name=""):
+        """One-shot: backup saves, apply catalog pack (or re-apply stale), restore steam_api if needed."""
+        aid = str(app_id or "").strip()
+
+        def _do():
+            from sff.game.unlock_platform import make_playable
+            return make_playable(
+                aid,
+                game_name,
+                self._steam_path,
+                resolve_pack=lambda a, n, h: self._resolve_catalog_pack(a, n, h),
+                progress=lambda msg: self._emit_task_progress("make_playable", msg),
+            )
+
+        def _on_done(res):
+            payload = res if isinstance(res, dict) else {"ok": False, "msg": str(res)}
+            self._emit_task_result(
+                "make_playable",
+                bool(payload.get("ok")),
+                payload.get("msg") or "",
+                app_id=aid,
+                **{k: v for k, v in payload.items() if k not in ("ok",)},
+            )
+
+        self._run_async(
+            _do,
+            on_done=_on_done,
+            on_error=lambda e: self._emit_task_result("make_playable", False, str(e), app_id=aid),
+        )
+
+    @pyqtSlot(str, bool, result=bool)
+    def pin_crack_build(self, app_id, pinned):
+        from sff.game.crack_state import save as save_state, get as get_state
+        from sff.gui.bridges.misc_bridge import _bridge_set_game_auto_update
+        rec = get_state(app_id)
+        acf = _acf_state_for_app(self._steam_path, app_id)
+        save_state(app_id, {
+            "pinned": bool(pinned),
+            "pinned_buildid": acf.get("buildid") or rec.get("pinned_buildid") or rec.get("applied_buildid") or "",
+        })
+        _bridge_set_game_auto_update(self, app_id, not bool(pinned))
+        return True
+
+    @pyqtSlot()
+    def scan_library_cracks(self):
+        def _do():
+            games = json.loads(self.get_installed_games() or "[]")
+            from sff.network.crack_status import library_overlay
+            return library_overlay(games, self._steam_path)
+
+        def _on_done(games):
+            self.task_finished.emit(json.dumps({
+                "task": "library_crack_scan",
+                "success": True,
+                "games": games or [],
+            }))
+
+        self._run_async(_do, on_done=_on_done, on_error=lambda e: self.task_finished.emit(json.dumps({
+            "task": "library_crack_scan", "success": False, "message": str(e), "games": [],
+        })))
+
+    @pyqtSlot(result=str)
+    def get_cs_rin_session(self):
+        from sff.network.cs_rin_session import local_session_status
+        return json.dumps(local_session_status())
+
+    @pyqtSlot(result=str)
+    def cs_rin_session_status(self):
+        from sff.network.cs_rin_session import local_session_status
+        return json.dumps(local_session_status())
+
+    @pyqtSlot(result=str)
+    def cs_rin_clear_cookie(self):
+        from sff.network.cs_rin_session import clear_cookie, local_session_status
+        clear_cookie()
+        return json.dumps(local_session_status())
+
+    @pyqtSlot(str)
+    def cs_rin_save_cookie(self, raw):
+        def _do():
+            from sff.network.cs_rin_session import test_saved_session
+            return test_saved_session(raw)
+
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_task_result(
+                "cs_rin_session",
+                bool((result or {}).get("ok")),
+                str((result or {}).get("msg") or ""),
+                **{k: v for k, v in (result or {}).items() if k not in ("ok", "msg")},
+            ),
+            on_error=lambda e: self._emit_task_result("cs_rin_session", False, str(e)),
+        )
+
+    @pyqtSlot()
+    def cs_rin_import_browser_cookies(self):
+        def _do():
+            from sff.network.cs_rin_session import import_from_browsers
+            return import_from_browsers()
+
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_task_result(
+                "cs_rin_session",
+                bool((result or {}).get("ok")),
+                str((result or {}).get("msg") or ""),
+                **{k: v for k, v in (result or {}).items() if k not in ("ok", "msg")},
+            ),
+            on_error=lambda e: self._emit_task_result("cs_rin_session", False, str(e)),
+        )
+
+    @pyqtSlot()
+    def cs_rin_test_session(self):
+        def _do():
+            from sff.network.cs_rin_session import test_saved_session
+            return test_saved_session()
+
+        self._run_async(
+            _do,
+            on_done=lambda result: self._emit_task_result(
+                "cs_rin_session",
+                bool((result or {}).get("ok")),
+                str((result or {}).get("msg") or ""),
+                **{k: v for k, v in (result or {}).items() if k not in ("ok", "msg")},
+            ),
+            on_error=lambda e: self._emit_task_result("cs_rin_session", False, str(e)),
+        )
+
+    @pyqtSlot(str, str)
+    def resolve_crack_pack(self, app_id, game_name):
+        """On-demand cs.rin + srrdb lookup for this appid/build. Does not write Ship-hold JSON."""
+        def _do():
+            from sff.network.crack_resolver import resolve_pack
+            acf = _acf_state_for_app(self._steam_path, app_id)
+            self.download_progress.emit(json.dumps({
+                "app_id": app_id, "status": "Searching cs.rin.ru / srrdb…", "progress": 15
+            }))
+            result = resolve_pack(
+                app_id,
+                game_name,
+                acf.get("buildid") or "",
+                acf.get("path") or "",
+                force=True,
+            )
+            result["app_id"] = str(app_id)
+            return result
+
+        def _on_done(result):
+            result = result or {}
+            self._emit_task_result(
+                "crack_resolve",
+                bool(result.get("ok")),
+                str(result.get("msg") or ""),
+                **{k: v for k, v in result.items() if k not in ("ok", "msg")},
+            )
+
+        self._run_async(
+            _do,
+            on_done=_on_done,
+            on_error=lambda e: self._emit_task_result("crack_resolve", False, str(e), app_id=app_id),
+        )
 
     @pyqtSlot(result=str)
     def check_lua_folder_migration(self):
@@ -2275,6 +2627,11 @@ class WebBridge(QObject):
 
         def _do():
             try:
+                from sff.core.log_retention import prune_open_debug_log
+                prune_open_debug_log()
+            except Exception:
+                pass
+            try:
                 import gc
                 gc.collect()
                 rss = None
@@ -2435,6 +2792,16 @@ class WebBridge(QObject):
     @pyqtSlot(str, bool)
     def set_game_auto_update(self, app_id, enabled):
         return _bridge_set_game_auto_update(self, app_id, enabled)
+    @pyqtSlot(str, result=str)
+    def get_game_unlock_mode(self, app_id):
+        return _bridge_get_game_unlock_mode(self, app_id)
+    @pyqtSlot(str, result=str)
+    def get_lua_dlc_state(self, app_id):
+        return _bridge_get_lua_dlc_state(self, app_id)
+    @pyqtSlot(str, str)
+    @pyqtSlot(str, str, bool)
+    def set_game_unlock_mode(self, app_id, mode, extra_dlc=False):
+        return _bridge_set_game_unlock_mode(self, app_id, mode, extra_dlc)
     @pyqtSlot()
     @pyqtSlot(bool)
     def run_autochecker(self, force=False):
@@ -2804,6 +3171,34 @@ class WebBridge(QObject):
         from sff.gui.bridges.settings_bridge import _bridge_set_secret_setting
         return _bridge_set_secret_setting(self, key, value)
 
+    @pyqtSlot(result=str)
+    def list_gemini_models(self):
+        from sff.network.gemini_client import DEFAULT_MODELS, selected_model, DEFAULT_MODEL
+        return json.dumps({
+            "models": [dict(item) for item in DEFAULT_MODELS],
+            "selected": selected_model() or DEFAULT_MODEL,
+        })
+
+    @pyqtSlot(str, str)
+    def test_gemini_key(self, key="", model=""):
+        def _do():
+            from sff.network.gemini_client import test_key
+            return test_key(key, model)
+
+        def _on_done(data):
+            payload = data if isinstance(data, dict) else {"ok": False, "error": "failed"}
+            payload["task"] = "test_gemini_key"
+            self.task_finished.emit(json.dumps(payload))
+
+        def _on_error(message):
+            self.task_finished.emit(json.dumps({
+                "task": "test_gemini_key",
+                "ok": False,
+                "error": str(message or "failed"),
+            }))
+
+        self._run_async(_do, on_done=_on_done, on_error=_on_error)
+
     @pyqtSlot(str, result=bool)
     def remove_provider_key(self, label):
         from sff.gui.bridges.settings_bridge import _bridge_remove_provider_key
@@ -2886,6 +3281,30 @@ class WebBridge(QObject):
     @pyqtSlot(str)
     def restore_save_location(self, game_entry_json):
         return _bridge_restore_save_location(self, game_entry_json)
+    @pyqtSlot(result=str)
+    def get_save_sync_state(self):
+        return _bridge_get_save_sync_state(self)
+    @pyqtSlot(str, str, result=str)
+    def set_game_save_sync(self, app_id, enabled):
+        return _bridge_set_game_save_sync(self, app_id, enabled)
+    @pyqtSlot(str, str, result=str)
+    def detect_game_saves(self, app_id, game_name=""):
+        return _bridge_detect_game_saves(self, app_id, game_name)
+    @pyqtSlot(str, str, result=str)
+    def dismiss_save_restore(self, app_id, backed_up_at=""):
+        return _bridge_dismiss_save_restore(self, app_id, backed_up_at)
+    @pyqtSlot()
+    def run_save_sync(self):
+        return _bridge_run_save_sync(self)
+    @pyqtSlot()
+    def list_save_restore_offers(self):
+        return _bridge_list_save_restore_offers(self)
+    @pyqtSlot(str, str, str)
+    def restore_game_saves(self, app_id, game_name="", entry_json=""):
+        return _bridge_restore_game_saves(self, app_id, game_name, entry_json)
+    @pyqtSlot(str, str)
+    def backup_game_saves(self, app_id, game_name=""):
+        return _bridge_backup_game_saves(self, app_id, game_name)
     @pyqtSlot(result=str)
     def dump_achievement_diagnostic(self):
         return _bridge_dump_achievement_diagnostic(self)

@@ -1,0 +1,52 @@
+.save-sync-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-1);
+}
+.save-sync-card.is-on { border-color: rgba(74, 222, 128, 0.28); }
+.save-sync-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.save-sync-row > div { flex: 1; min-width: 0; }
+.save-sync-row strong { display: block; font-size: 13px; }
+.save-sync-row span { display: block; margin-top: 2px; font-size: 12px; color: var(--t-secondary); line-height: 1.4; }
+.save-sync-toggle {
+  width: 36px;
+  height: 20px;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  padding: 2px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.save-sync-toggle span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: #fff;
+}
+.save-sync-toggle.is-on { background: var(--c-accent); }
+.save-sync-toggle.is-on span { margin-left: 16px; }
+.save-sync-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--t-primary);
+  border-radius: 99px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.save-sync-card .spin { animation: save-sync-spin 0.8s linear infinite; }
+@keyframes save-sync-spin { to { transform: rotate(360deg); } }

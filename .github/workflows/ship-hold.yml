@@ -6,6 +6,8 @@ on:
       - Ship-hold
     paths:
       - crackfiles.json
+      - protection_overrides.json
+      - crackfiles.schema.json
       - .github/workflows/ship-hold.yml
   workflow_dispatch:
 
@@ -29,19 +31,76 @@ jobs:
         run: |
           test -f crackfiles.json
           python3 - <<'PY'
-          import json, pathlib
+          import json, pathlib, re, sys
           data = json.loads(pathlib.Path("crackfiles.json").read_text(encoding="utf-8"))
           if not isinstance(data, list):
               raise SystemExit("crackfiles.json must be a JSON array")
+          sha = re.compile(r"^[0-9a-fA-F]{64}$")
+          num = re.compile(r"^[0-9]{1,12}$")
+          badges = {"crack only","crack","crackfix","update","hotfix","online-fix","steamstub","dlc"}
+          errors = []
+          seen = {}
+          for i, row in enumerate(data):
+              if not isinstance(row, dict) or not str(row.get("name") or "").strip():
+                  errors.append(f"entries[{i}] needs name")
+                  continue
+              appid = row.get("appid", row.get("app_id"))
+              if appid not in (None, "") and not (isinstance(appid, int) or num.fullmatch(str(appid))):
+                  errors.append(f"entries[{i}].appid must be numeric")
+              if appid not in (None, "") and str(appid) in seen:
+                  print(f"warn: entries[{i}].appid {appid} duplicates entries[{seen[str(appid)]}]")
+              elif appid not in (None, ""):
+                  seen[str(appid)] = i
+              bid = row.get("buildid")
+              if bid not in (None, "") and not (isinstance(bid, int) or num.fullmatch(str(bid))):
+                  errors.append(f"entries[{i}].buildid must be numeric")
+              for j, fix in enumerate(row.get("fixes") or []):
+                  href = str((fix or {}).get("href") or "")
+                  if not href.startswith(("http://", "https://")):
+                      errors.append(f"entries[{i}].fixes[{j}].href must be http(s)")
+                  for b in (fix or {}).get("badges") or []:
+                      if str(b).lower() not in badges:
+                          print(f"warn: entries[{i}].fixes[{j}] badge {b!r} not in allowlist")
+                  for k, h in enumerate((fix or {}).get("target_hashes") or []):
+                      digest = h if isinstance(h, str) else (h or {}).get("sha256")
+                      if digest and not sha.fullmatch(str(digest)):
+                          errors.append(f"entries[{i}].fixes[{j}].target_hashes[{k}] is not SHA-256")
+          if errors:
+              print("\n".join(errors[:40]))
+              sys.exit(1)
           print(f"catalog entries: {len(data)}")
+          ov = pathlib.Path("protection_overrides.json")
+          if ov.is_file():
+              raw = json.loads(ov.read_text(encoding="utf-8"))
+              if not isinstance(raw, dict):
+                  raise SystemExit("protection_overrides.json must be an object keyed by appid")
+              date_re = re.compile(r"^\d{4}-\d{2}-\d{2}")
+              for key, value in raw.items():
+                  if not str(key).isdigit() or not isinstance(value, dict):
+                      raise SystemExit(f"override {key}: numeric appid -> object")
+                  if not str(value.get("protection") or value.get("drm") or "").strip():
+                      raise SystemExit(f"override {key}: protection required")
+                  for field in ("as_of", "verified_at", "denuvo_removed_at"):
+                      stamp = value.get(field)
+                      if stamp and not date_re.match(str(stamp)):
+                          raise SystemExit(f"override {key}.{field} must be YYYY-MM-DD")
+                  if "evidence" in value and not isinstance(value.get("evidence"), list):
+                      raise SystemExit(f"override {key}.evidence must be a list")
+              print(f"protection overrides: {len(raw)}")
           PY
+
+      - name: Stage catalog files
+        run: |
+          mkdir -p dist
+          cp crackfiles.json dist/
+          if [ -f protection_overrides.json ]; then cp protection_overrides.json dist/; fi
 
       - name: Publish catalog release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ship-hold
           name: Ship hold catalog
-          files: crackfiles.json
+          files: dist/*
           make_latest: false
           prerelease: false
           body: |

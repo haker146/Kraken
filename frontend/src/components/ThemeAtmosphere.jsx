@@ -154,8 +154,14 @@ export default function ThemeAtmosphere() {
     return () => obs.disconnect();
   }, [uiTheme]);
 
+  const liteMode = useAppStore((s) => s.liteMode);
   const theme = getUiTheme(id);
   const fx = new Set(theme.fx || []);
+
+  // Deep Obsidian and Lite Mode skip animated SVG / blur layers entirely
+  if (liteMode || (!theme.appId && fx.size === 0)) {
+    return null;
+  }
 
   return (
     <div className={`theme-fx theme-fx-${theme.id}`} aria-hidden="true">
@@ -174,9 +180,13 @@ export default function ThemeAtmosphere() {
       {fx.has('dust') ? (
         <div className="theme-particles"><Dots className="theme-dust" count={16} /></div>
       ) : null}
-      {fx.has('rain') ? (
-        <div className="theme-rain"><Dots className="theme-drop" count={22} /></div>
+      {fx.has('sand') ? (
+        <div className="theme-particles"><Dots className="theme-sand" count={20} /></div>
       ) : null}
+      {fx.has('rain') ? (
+        <div className="theme-rain"><Dots className="theme-drop" count={28} /></div>
+      ) : null}
+      {fx.has('chroma') ? <div className="theme-chroma" /> : null}
       {fx.has('scanlines') ? <div className="theme-scanlines" /> : null}
       {fx.has('grain') ? <div className="theme-grain" /> : null}
     </div>

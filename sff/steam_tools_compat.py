@@ -44,6 +44,11 @@ def install_lua_to_steam(steam_path, app_id, lua_source_path):
         dest_file = dest_dir / f"{app_id}.lua"
         shutil.copy2(lua_source_path, dest_file)
         logger.info("Installed LUA to Steam config: %s", dest_file)
+        try:
+            from sff.game.unlock_mode import mark_kraken
+            mark_kraken(app_id)
+        except Exception:
+            logger.debug("mark_kraken after lua install failed", exc_info=True)
         return True
     except OSError as e:
         logger.warning("Could not install LUA to Steam config: %s", e)

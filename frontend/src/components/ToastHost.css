@@ -33,6 +33,7 @@
 .toast-info .toast-icon { color: #38bdf8; }
 
 .toast-body { flex: 1; min-width: 0; }
+.toast-body.is-link { cursor: pointer; }
 .toast-title {
   font-size: 12px;
   font-weight: 700;

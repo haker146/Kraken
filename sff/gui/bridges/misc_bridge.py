@@ -1330,6 +1330,11 @@ def _bridge_get_recent_logs(bridge, max_lines=400):
             lines = f.readlines()
         tail = lines[-max_lines:] if len(lines) > max_lines else lines
         records = []
+        try:
+            from sff.core.log_retention import cutoff_at, record_is_fresh
+            log_cutoff = cutoff_at()
+        except Exception:
+            log_cutoff = None
         for line in tail:
             line_str = line.rstrip("\r\n")
             if not line_str:
@@ -1353,6 +1358,8 @@ def _bridge_get_recent_logs(bridge, max_lines=400):
                     "level": "INFO",
                     "message": line_str,
                 })
+        if log_cutoff is not None:
+            records = [item for item in records if record_is_fresh(item, log_cutoff)]
         return json.dumps(records)
     except Exception as e:
         logger.debug("Failed reading debug.log: %s", e)
@@ -1882,66 +1889,23 @@ def _bridge_install_game(bridge, app_id):
 
 
 def _bridge_launch_game(bridge, app_id):
+    """Always launch through Steam so LumaCore / ownership / Proton stay in play."""
     app_id = str(app_id or "").strip()
     if not app_id.isdigit():
         bridge._emit_task_result("launch_game", False, f"Invalid App ID: {app_id!r}", app_id=app_id)
         return
     try:
-        acf = bridge._resolve_acf(app_id)
-        game_dir = Path(getattr(acf, "path", "") or "")
-        if not game_dir.exists():
-            raise FileNotFoundError("Installed game folder not found")
-
-        # On Linux, always use Steam to launch — properly handles both
-        # native ELF binaries and Proton/Wine .exe games with correct
-        # compatibility tool settings.
-        if sys.platform != "win32":
-            from PyQt6.QtCore import QUrl
-            from PyQt6.QtGui import QDesktopServices
-            ok = QDesktopServices.openUrl(QUrl(f"steam://run/{app_id}"))
-            bridge._emit_task_result(
-                "launch_game",
-                bool(ok),
-                "Launch sent to Steam" if ok else "Could not launch game",
-                app_id=app_id,
-            )
-            return
-
-        def _is_linux_binary(path: Path) -> bool:
-            try:
-                if not path.is_file() or not os.access(path, os.X_OK):
-                    return False
-                with path.open("rb") as fh:
-                    return fh.read(4) == b"\x7fELF"
-            except Exception:
-                return False
-
-        def _score(path: Path) -> tuple:
-            name = path.name.lower()
-            bad = any(x in name for x in ("unins", "unitycrash", "crashpad", "redist", "setup", "install"))
-            depth = len(path.relative_to(game_dir).parts)
-            return (1 if bad else 0, depth, len(path.name), str(path).lower())
-
-        if sys.platform == "win32":
-            candidates = [p for p in game_dir.rglob("*.exe") if p.is_file()]
-        else:
-            candidates = [p for p in game_dir.rglob("*") if _is_linux_binary(p)]
-
-        if not candidates:
-            raise FileNotFoundError("No executable found in game folder")
-        exe = sorted(candidates, key=_score)[0]
-        subprocess.Popen([str(exe)], cwd=str(exe.parent))
-        bridge._emit_task_result("launch_game", True, f"Launched {exe.name}", app_id=app_id, path=str(exe))
-    except Exception as exc:
         from PyQt6.QtCore import QUrl
         from PyQt6.QtGui import QDesktopServices
         ok = QDesktopServices.openUrl(QUrl(f"steam://run/{app_id}"))
         bridge._emit_task_result(
             "launch_game",
             bool(ok),
-            "Executable launch failed, sent launch to Steam" if ok else f"Could not launch game: {exc}",
+            "Launch sent to Steam" if ok else "Could not launch game",
             app_id=app_id,
         )
+    except Exception as exc:
+        bridge._emit_task_result("launch_game", False, str(exc), app_id=app_id)
 
 def _bridge_set_setting(bridge, key, value):
     """Set a setting by key name, then apply it live (same as classic UI)."""
@@ -2778,6 +2742,37 @@ def _bridge_set_global_avatar(bridge, source_path):
     except Exception as e:
         return str(e)
 
+
+_LIBRARY_NOISE_APPIDS = frozenset({
+    "228980",  # Steamworks Common Redistributables
+    "1070560", "1391110", "1628350", "1826330", "2348590",  # Steam Linux Runtime
+    "1493710", "2180100",  # Proton Hotfix / Experimental
+})
+_LIBRARY_NOISE_NAME_RE = re.compile(
+    r"redistributable|steamworks common|steam linux runtime|proton (hotfix|experimental)|"
+    r"steamworks sdk|visual c\+\+ 20",
+    re.I,
+)
+
+
+def _is_library_noise_app(app_id, name="") -> bool:
+    aid = str(app_id or "").strip()
+    if aid in _LIBRARY_NOISE_APPIDS:
+        return True
+    return bool(_LIBRARY_NOISE_NAME_RE.search(str(name or "")))
+
+
+def _acf_newer_build(buildid, target_buildid) -> bool:
+    """True only when Steam named two different numeric builds. Flag bits lie."""
+    installed = str(buildid or "").strip()
+    target = str(target_buildid or "").strip()
+    if not installed.isdigit() or not target.isdigit():
+        return False
+    if installed in ("0",) or target in ("0",):
+        return False
+    return installed != target
+
+
 def _bridge__scan_installed_games(bridge):
     """Walk all Steam libraries and return JSON string of installed games.
     Runs on a background thread -- safe to call from _prefetch_installed_games."""
@@ -2811,6 +2806,7 @@ def _bridge__scan_installed_games(bridge):
                     installdir = ""
                     buildid = ""
                     target_buildid = ""
+                    last_played = "0"
                     state_flags = 4
                     for line in text.splitlines():
                         line = line.strip()
@@ -2824,12 +2820,16 @@ def _bridge__scan_installed_games(bridge):
                             buildid = line.split('"')[-2] if '"' in line else ""
                         elif '"TargetBuildID"' in line:
                             target_buildid = line.split('"')[-2] if '"' in line else ""
+                        elif '"LastPlayed"' in line:
+                            last_played = line.split('"')[-2] if '"' in line else "0"
                         elif '"StateFlags"' in line:
                             try:
                                 state_flags = int(line.split('"')[-2])
                             except Exception:
                                 pass
                     if not app_id or app_id in seen:
+                        continue
+                    if _is_library_noise_app(app_id, name):
                         continue
                     game_path = steamapps / "common" / installdir if installdir else None
                     files_on_disk = bool(game_path and game_path.exists())
@@ -2841,7 +2841,7 @@ def _bridge__scan_installed_games(bridge):
 
                     auto_map = _get_game_auto_update_map() or {}
                     auto_update = bool(auto_map.get(str(app_id), False))
-                    has_update = bool((target_buildid and target_buildid != buildid) or (state_flags & 2))
+                    has_update = _acf_newer_build(buildid, target_buildid)
 
                     games.append({
                         "app_id": int(app_id) if app_id.isdigit() else 0,
@@ -2856,6 +2856,7 @@ def _bridge__scan_installed_games(bridge):
                         "target_buildid": target_buildid,
                         "has_update": has_update,
                         "auto_update": auto_update,
+                        "last_played": last_played,
                     })
                 except Exception as e:
                     logger.debug("_scan_installed_games: skipped %s: %s", acf.name, e)
@@ -3079,6 +3080,11 @@ def _bridge_load_library(bridge):
             else:
                 g["cover_url"] = ""
                 g["image_url"] = ""
+        try:
+            from sff.network.crack_status import library_overlay
+            games = library_overlay(games, bridge._steam_path)
+        except Exception as exc:
+            logger.debug("library crack overlay skipped: %s", exc)
         return games
 
     def _on_done(games):
@@ -3371,7 +3377,9 @@ def _bridge_run_autochecker(bridge, force=False):
                         target_bid = str(app_state.get("TargetBuildID", "")).strip()
                         state_flags = int(str(app_state.get("StateFlags", "4") or "4"))
 
-                        has_pending = bool((target_bid and target_bid != installed_bid) or (state_flags & 2))
+                        if _is_library_noise_app(app_id, name):
+                            continue
+                        has_pending = _acf_newer_build(installed_bid, target_bid)
                         game_auto = bool(auto_map.get(app_id, False))
 
                         if has_pending:

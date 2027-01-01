@@ -28,6 +28,28 @@
   margin-top: 2px;
 }
 
+.lib-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.lib-filter {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--t-secondary);
+  cursor: pointer;
+}
+.lib-filter.is-on {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  background: var(--c-accent-dim);
+}
+
 .lib-update-banner {
   display: flex;
   align-items: flex-start;
@@ -40,6 +62,46 @@
   color: #fde68a;
   font-size: 12px;
   line-height: 1.4;
+}
+.lib-update-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lib-update-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lib-update-name {
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(0, 0, 0, 0.25);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.lib-update-name:hover {
+  background: rgba(251, 191, 36, 0.18);
+}
+.lib-update-chip {
+  position: absolute;
+  right: 8px;
+  bottom: 36px;
+  z-index: 3;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(245, 158, 11, 0.92);
+  color: #1c1003;
+  border: 1px solid rgba(253, 224, 71, 0.85);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
 
 .library-search-wrap { position: relative; }
@@ -63,6 +125,108 @@
   transition: border-color 0.15s, width 0.25s;
 }
 .lib-search:focus { border-color: var(--c-accent); width: 240px; }
+
+/* View toggle (Grid / List) */
+.lib-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--c-surface-1);
+  border: 1px solid var(--c-border);
+  gap: 2px;
+}
+.lib-view-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  color: var(--t-muted);
+  transition: background 140ms ease, color 140ms ease;
+}
+.lib-view-btn:hover { color: var(--t-primary); background: var(--c-surface-2); }
+.lib-view-btn.is-on { color: var(--c-accent); background: var(--c-accent-dim); }
+
+/* List / Table view */
+.lib-table-wrap {
+  flex: 1;
+  overflow: auto;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-1);
+  margin-bottom: 20px;
+}
+.lib-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+.lib-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sidebar-bg);
+  color: var(--t-muted);
+  font-weight: 600;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--c-border);
+  white-space: nowrap;
+}
+.lib-table tbody tr {
+  border-bottom: 1px solid var(--c-border);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.lib-table tbody tr:last-child { border-bottom: none; }
+.lib-table tbody tr:hover { background: var(--c-surface-2); }
+.lib-table td { padding: 10px 14px; vertical-align: middle; }
+.lib-td-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--t-primary);
+}
+.lib-td-muted { color: var(--t-secondary); }
+.lib-inline-star { color: var(--c-yellow); font-size: 12px; }
+.lib-inline-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+.lib-inline-badge.is-clean,
+.lib-inline-badge.is-unlocked { background: var(--c-green-dim); color: var(--c-green); }
+.lib-inline-badge.is-cracked,
+.lib-inline-badge.is-queued { background: var(--c-accent-dim); color: var(--c-accent); }
+.lib-inline-badge.is-locked { background: var(--c-red-dim); color: var(--c-red); }
+.lib-inline-badge.is-warn { background: var(--c-yellow-dim); color: var(--c-yellow); }
+.lib-row-action {
+  width: 28px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+  color: var(--t-primary);
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+}
+.lib-row-action:hover {
+  border-color: var(--c-accent);
+  background: var(--c-accent-dim);
+  color: var(--c-accent);
+}
+.lib-row-action.is-download {
+  background: var(--c-green-dim);
+  color: var(--c-green);
+  border-color: rgba(52, 211, 153, 0.35);
+}
 
 /* Grid — Steam library capsules stay 600×900, never stretch */
 .library-grid {
@@ -117,6 +281,22 @@
   pointer-events: none;
 }
 
+.lib-watch-bell {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.55);
+  color: var(--c-yellow);
+  pointer-events: none;
+}
+
 /* Cover — exact 2:3 proportion, no cropping */
 .lib-card-cover {
   position: relative;
@@ -166,8 +346,7 @@
 }
 
 .lib-card:hover .lib-card-cover img.is-loaded {
-  transform: scale(1.07);
-  filter: brightness(0.62);
+  transform: scale(1.06);
 }
 
 .lib-card-fallback {
@@ -187,19 +366,21 @@
 /* Hover Overlay */
 .lib-card-hover {
   position: absolute;
-  inset: 0;
+  inset: auto 0 44px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 0;
   opacity: 0;
   transition: opacity 0.2s;
-  background: rgba(0, 0, 0, 0.35);
-  padding: 16px;
+  background: none;
+  padding: 0 12px 8px;
   text-align: center;
+  pointer-events: none;
 }
 .lib-card:hover .lib-card-hover { opacity: 1; }
+.lib-card-hover .lib-play-btn { pointer-events: auto; }
 
 .lib-play-btn {
   padding: 9px 20px;
@@ -223,14 +404,55 @@
 .lib-status-badge.queued { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4); }
 
 .lib-hover-title {
+  display: none;
+}
+
+.lib-unlock-chip {
+  position: absolute;
+  left: 8px;
+  bottom: 36px;
+  z-index: 3;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 3px 8px;
+  border-radius: 4px;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.lib-unlock-chip.is-kraken {
+  background: var(--c-accent-dim);
+  color: var(--c-accent);
+  border-color: color-mix(in srgb, var(--c-accent) 40%, transparent);
+}
+.lib-unlock-chip.is-owned {
+  background: var(--c-green-dim);
+  color: var(--c-green);
+  border-color: color-mix(in srgb, var(--c-green) 40%, transparent);
+}
+.lib-unlock-chip.is-conflict {
+  background: var(--c-red-dim);
+  color: var(--c-red);
+  border-color: color-mix(in srgb, var(--c-red) 45%, transparent);
+}
+
+.lib-card-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 26px 8px 8px;
   font-size: 12px;
   font-weight: 700;
   color: #fff;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-  max-width: 90%;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82) 35%, transparent);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 /* Status badge */

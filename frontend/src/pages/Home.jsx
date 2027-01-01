@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Play, Flame, TrendingUp, Zap, BookOpen, ShieldAlert, Calendar, Sparkles, Download,
+  Play, Flame, TrendingUp, Zap, BookOpen, ShieldAlert, Calendar, Sparkles, Download, Tag,
 } from 'lucide-react';
 import { gameNeedsDownload, installViaSteam } from '../lib/libraryActions';
 import SteamImage, { SteamLogo, steamImageChain } from '../components/SteamImage';
@@ -12,8 +12,8 @@ import './Home.css';
 const libImg = (id) =>
   `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_600x900.jpg`;
 
-function preloadHero(appId) {
-  const urls = steamImageChain(appId, { kind: 'hero' });
+function preloadHero(appId, src) {
+  const urls = steamImageChain(appId, { src, kind: 'hero' });
   if (!urls.length) return;
   const img = new Image();
   let i = 0;
@@ -26,27 +26,52 @@ function preloadHero(appId) {
   img.src = urls[0];
 }
 
-function FeaturedHero({ names }) {
+function asHeroSlides(rows) {
+  const seen = new Set();
+  const slides = [];
+  for (const row of rows || []) {
+    const id = String(row?.id || row?.app_id || '').trim();
+    const name = String(row?.name || '').trim();
+    if (!id || !name || seen.has(id) || /^App\s+\d+$/i.test(name)) continue;
+    seen.add(id);
+    slides.push({
+      id,
+      name,
+      hero_url: row.hero_url || '',
+      image_url: row.image_url || '',
+      cover_url: row.cover_url || '',
+      logo_url: row.logo_url || '',
+    });
+  }
+  return slides;
+}
+
+function FeaturedHero({ names, liveSlides }) {
   const [idx, setIdx] = useState(0);
   const timerRef = useRef(null);
   const setActiveGame = useAppStore((s) => s.setActiveGame);
   const setActivePage = useAppStore((s) => s.setActivePage);
   const setHubBackPage = useAppStore((s) => s.setHubBackPage);
+  const openGameCtx = useAppStore((s) => s.openGameCtx);
   const { db } = useCrackDB({ prefetch: true });
 
-  const slides = FEATURED;
-  const current = slides[idx];
+  const live = asHeroSlides(liveSlides);
+  const slides = live.length >= 4 ? live : FEATURED;
+  const current = slides[idx] || slides[0] || FEATURED[0];
   const appId = current.id;
   const crackEntry = db?.[appId];
   const gameName = names?.[appId] || current.name;
 
+  const slideKey = slides.map((s) => s.id).join(',');
+
   useEffect(() => {
-    slides.forEach((slide) => preloadHero(slide.id));
-  }, [slides]);
+    setIdx(0);
+    slides.forEach((slide) => preloadHero(slide.id, slide.hero_url || slide.image_url || slide.cover_url));
+  }, [slideKey]);
 
   useEffect(() => {
     const next = slides[(idx + 1) % slides.length];
-    if (next) preloadHero(next.id);
+    if (next) preloadHero(next.id, next.hero_url || next.image_url || next.cover_url);
   }, [idx, slides]);
 
   useEffect(() => {
@@ -54,7 +79,7 @@ function FeaturedHero({ names }) {
       setIdx((i) => (i + 1) % slides.length);
     }, 8000);
     return () => clearInterval(timerRef.current);
-  }, [slides.length]);
+  }, [slideKey, slides.length]);
 
   const goTo = (next) => {
     setIdx((next + slides.length) % slides.length);
@@ -68,15 +93,15 @@ function FeaturedHero({ names }) {
     setActiveGame({
       app_id: appId,
       name: gameName,
-      cover_url: libImg(appId),
+      cover_url: current.cover_url || current.image_url || libImg(appId),
+      image_url: current.image_url || current.hero_url || '',
+      logo_url: current.logo_url || '',
       drm: crackEntry?.drm || 'Unknown',
       cracked: Boolean(crackEntry?.cracked),
     });
     setHubBackPage('home');
     setActivePage('game-hub');
   };
-
-  const openGameCtx = useAppStore((s) => s.openGameCtx);
 
   return (
     <section
@@ -95,6 +120,7 @@ function FeaturedHero({ names }) {
               appId={slide.id}
               alt={slide.name}
               kind="hero"
+              src={slide.hero_url || slide.image_url || slide.cover_url}
               className="home-hero-img"
             />
           </div>
@@ -104,6 +130,7 @@ function FeaturedHero({ names }) {
           <SteamLogo
             appId={appId}
             name={gameName}
+            src={current.logo_url}
             className="home-hero-logo"
             titleClassName="home-hero-title"
           />
@@ -174,16 +201,12 @@ function WideCard({ game, onOpen, badge }) {
     <button
       type="button"
       className="home-wide-card"
+      aria-label={game.name}
       onClick={() => onOpen(game)}
       onContextMenu={(e) => openGameCtx(e, game)}
     >
       <SteamImage appId={game.app_id} src={game.image_url || game.thumb_url} alt={game.name} kind="wide" className="home-wide-img" />
-      <span className="home-wide-shade" />
       {badge && <span className="home-wide-badge">{badge}</span>}
-      <span className="home-wide-meta">
-        <span className="home-wide-name">{game.name}</span>
-        {game.meta && <span className="home-wide-sub">{game.meta}</span>}
-      </span>
     </button>
   );
 }
@@ -196,7 +219,7 @@ function CoverCard({ game, onOpen, playable, onPlay }) {
       className="home-cover-card"
       role="button"
       tabIndex={0}
-      title={game.name}
+      aria-label={game.name}
       onClick={() => onOpen(game)}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(game); }}
       onContextMenu={(e) => openGameCtx(e, game)}
@@ -206,7 +229,7 @@ function CoverCard({ game, onOpen, playable, onPlay }) {
         <button
           type="button"
           className={`home-cover-play ${needsDl ? 'is-download' : ''}`}
-          title={needsDl ? 'Download' : 'Play'}
+          title={needsDl ? 'Download Game' : 'Play Game'}
           onClick={(e) => { e.stopPropagation(); onPlay?.(game); }}
         >
           {needsDl ? <Download size={14} /> : <Play size={14} fill="currentColor" />}
@@ -226,6 +249,7 @@ export default function Home() {
   const [heroNames, setHeroNames] = useState({});
   const [homeFeed, setHomeFeed] = useState({
     top_sellers: [], most_played: [], new_releases: [], coming_soon: [], recommended: [],
+    specials: [], featured: [], recently_cracked: [],
   });
 
   const openGame = (g, back = 'home') => {
@@ -286,17 +310,47 @@ export default function Home() {
       })
       .filter((g) => g.app_id && g.name && !/^App\s+\d+$/i.test(g.name));
 
+  const crackedFromFeed = named(homeFeed.recently_cracked);
   const crackedFromDb = Object.entries(db || {})
     .filter(([id, rec]) => /^\d+$/.test(id) && rec?.cracked && rec?.name)
+    .sort((a, b) => String(b[1]?.crack_date || '').localeCompare(String(a[1]?.crack_date || '')))
     .slice(0, 12)
     .map(([id, rec]) => ({ app_id: id, name: rec.name }));
+  const crackedRail = crackedFromFeed.length
+    ? crackedFromFeed
+    : (crackedFromDb.length ? crackedFromDb : RECENTLY_CRACKED.map((g) => ({ app_id: g.id, name: g.name })));
 
-  const crackedRail = crackedFromDb.length
-    ? crackedFromDb
-    : RECENTLY_CRACKED.map((g) => ({ app_id: g.id, name: g.name }));
+  const staleGames = (libraryGames || []).filter((g) => g.crack_stale);
+  const jumpBack = [...(libraryGames || [])]
+    .sort((a, b) => (Number(b.last_played) || 0) - (Number(a.last_played) || 0))
+    .slice(0, 16);
 
   return (
     <div className="home-page">
+      {staleGames.length > 0 && (
+        <div className="home-luma-banner is-update">
+          <ShieldAlert size={15} />
+          <span>
+            {staleGames.length === 1
+              ? `Steam nadpisał pack: ${staleGames[0].name}.`
+              : `Steam nadpisał pack w ${staleGames.length} grach.`}
+            {' '}Otwórz Game Hub i wciśnij Przywróć pack.
+          </span>
+          <button
+            type="button"
+            className="home-luma-setup"
+            onClick={() => {
+              const g = staleGames[0];
+              if (!g) return;
+              useAppStore.getState().setHubBackPage('home');
+              useAppStore.getState().setActiveGame(g);
+              useAppStore.getState().setActivePage('game-hub');
+            }}
+          >
+            Otwórz grę
+          </button>
+        </div>
+      )}
       {(lumaCore?.missing || lumaCore?.update_available || lumaCore?.restart_needed) && (
         <div className={`home-luma-banner ${lumaCore.missing || lumaCore.update_available ? 'is-missing' : 'is-update'}`}>
           <ShieldAlert size={15} />
@@ -325,12 +379,12 @@ export default function Home() {
           </button>
         </div>
       )}
-      <FeaturedHero names={heroNames} />
+      <FeaturedHero names={heroNames} liveSlides={homeFeed.featured} />
 
       <div className="home-stack">
-        {(libraryGames || []).length > 0 && (
+        {jumpBack.length > 0 && (
           <Section title="Jump back in" icon={BookOpen} variant="cover">
-            {libraryGames.slice(0, 16).map((g) => (
+            {jumpBack.map((g) => (
               <CoverCard
                 key={g.app_id}
                 game={{ ...g, cover_url: g.cover_url || libImg(g.app_id) }}
@@ -342,9 +396,15 @@ export default function Home() {
           </Section>
         )}
 
-        <Section title="Recommended" icon={Sparkles} empty={(libraryGames || []).length ? 'Play a few games, then Kraken can pull Steam “more like this” titles.' : ''}>
+        <Section title="Recommended" icon={Sparkles} empty="Steam recommendations did not load.">
           {named(homeFeed.recommended).map((g) => (
             <WideCard key={g.app_id} game={g} onOpen={openGame} />
+          ))}
+        </Section>
+
+        <Section title="On sale" icon={Tag} empty="">
+          {named(homeFeed.specials).map((g) => (
+            <WideCard key={g.app_id} game={g} onOpen={openGame} badge="Sale" />
           ))}
         </Section>
 

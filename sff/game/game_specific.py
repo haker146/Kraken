@@ -628,12 +628,26 @@ class GameHandler:
         from sff.dlc_unlockers.downloader import GitHubReleaseDownloader
         from sff.dlc_unlockers.base import Platform, UnlockerType
         from sff.core.storage.settings import get_setting, set_setting
+        from sff.game.unlock_mode import MODE_KRAKEN, inspect as inspect_unlock
         import asyncio
-        # Resolve settings with defaults (CreamInstaller: UseSmokeAPI=True, Proxy=optional)
+        unlock_state = inspect_unlock(self.steam_root, getattr(app_info, "app_id", ""), game_dir=getattr(app_info, "path", None))
+        if unlock_state.get("mode") == MODE_KRAKEN:
+            print(
+                Fore.YELLOW
+                + "This title is unlocked with LumaCore + Lua. SmokeAPI replaces steam_api "
+                "in the game folder and can make Steam-DRM games say you do not own them."
+                + Style.RESET_ALL
+            )
+            if not prompt_confirm(
+                "Install a DLL unlocker anyway? Prefer Game Hub → I own this on Steam.",
+                default=False,
+            ):
+                return
+        # SmokeAPI is opt-in for owned games only. Do not default it on.
         use_smokeapi = get_setting(Settings.USE_SMOKEAPI)
         if use_smokeapi is None or isinstance(use_smokeapi, str):
-            use_smokeapi = True
-            set_setting(Settings.USE_SMOKEAPI, True)
+            use_smokeapi = False
+            set_setting(Settings.USE_SMOKEAPI, False)
         print(f"\n{Fore.CYAN}=== DLC Unlockers (CreamInstaller) ==={Style.RESET_ALL}")
         print(f"Game: {app_info.path.name}  |  App ID: {app_info.app_id}")
         print(f"Mode: {Fore.YELLOW}{'SmokeAPI' if use_smokeapi else 'CreamAPI'}{Style.RESET_ALL}\n")

@@ -689,3 +689,181 @@ def _bridge_restore_save_location(bridge, game_entry_json):
 
     bridge._run_async(_do, on_done=_on_done)
 
+
+def _bridge_get_save_sync_state(bridge):
+    from sff.cloud.save_sync import state
+    return json.dumps(state(getattr(bridge, "_steam_path", "") or ""))
+
+
+def _bridge_set_game_save_sync(bridge, app_id, enabled):
+    from sff.cloud.save_sync import set_sync_enabled, sync_map
+    flag = str(enabled or "").strip().lower() in ("1", "true", "yes", "on")
+    mapping = set_sync_enabled(app_id, flag)
+    return json.dumps({"ok": True, "enabled": mapping})
+
+
+def _bridge_detect_game_saves(bridge, app_id, game_name=""):
+    from sff.cloud.save_sync import detect_locations, is_sync_enabled, custom_paths, steam32_id
+    steam_path = getattr(bridge, "_steam_path", "") or ""
+    locs = detect_locations(
+        app_id, game_name, steam_path, steam32_id(steam_path),
+    )
+    return json.dumps({
+        "app_id": str(app_id or ""),
+        "sync": is_sync_enabled(app_id),
+        "custom_path": custom_paths().get(str(app_id or ""), ""),
+        "locations": locs,
+    })
+
+
+def _bridge_dismiss_save_restore(bridge, app_id, backed_up_at=""):
+    from sff.cloud.save_sync import dismiss_restore
+    dismiss_restore(app_id, backed_up_at)
+    return json.dumps({"ok": True})
+
+
+def _library_rows(bridge):
+    rows = []
+    try:
+        raw = bridge.get_installed_games() if hasattr(bridge, "get_installed_games") else "[]"
+        data = json.loads(raw or "[]")
+        if isinstance(data, list):
+            rows = data
+    except Exception:
+        rows = []
+    return rows
+
+
+def _bridge_run_save_sync(bridge):
+    rows = _library_rows(bridge)
+
+    def _do():
+        from sff.cloud.save_sync import sync_enabled
+        return sync_enabled(
+            getattr(bridge, "_steam_path", "") or "",
+            rows,
+            progress=lambda msg: bridge._emit_task_progress("save_sync", msg),
+        )
+
+    def _on_done(result):
+        payload = result if isinstance(result, dict) else {"ok": False, "msg": str(result)}
+        msg = payload.get("msg") or ""
+        if not payload.get("synced") and not payload.get("failed"):
+            msg = ""
+        bridge._emit_task_result(
+            "save_sync",
+            bool(payload.get("ok")),
+            msg,
+            **{k: v for k, v in payload.items() if k not in ("ok",)},
+        )
+
+    bridge._run_async(_do, on_done=_on_done)
+
+
+def _bridge_list_save_restore_offers(bridge):
+    rows = _library_rows(bridge)
+
+    def _do():
+        from sff.cloud.save_sync import restore_offers, gdrive_status
+        gd = gdrive_status()
+        if not gd.get("connected"):
+            return []
+        return restore_offers(getattr(bridge, "_steam_path", "") or "", rows)
+
+    def _on_done(offers):
+        rows = offers if isinstance(offers, list) else []
+        slim = []
+        for row in rows:
+            slim.append({
+                "app_id": row.get("app_id"),
+                "name": row.get("name"),
+                "backed_up_at": row.get("backed_up_at"),
+                "folder_id": row.get("folder_id"),
+                "folder_name": row.get("folder_name"),
+                "entry": row.get("entry") or {},
+            })
+        bridge._emit_task_result("save_restore_offers", True, "", offers=slim)
+
+    bridge._run_async(
+        _do,
+        on_done=_on_done,
+        on_error=lambda e: bridge._emit_task_result("save_restore_offers", False, str(e), offers=[]),
+    )
+
+
+def _bridge_restore_game_saves(bridge, app_id, game_name="", entry_json=""):
+    aid = str(app_id or "").strip()
+
+    def _do():
+        from sff.cloud.save_sync import restore_game
+        entry = None
+        if entry_json:
+            try:
+                parsed = json.loads(entry_json)
+                if isinstance(parsed, dict) and parsed:
+                    entry = parsed
+            except Exception:
+                entry = None
+        return restore_game(
+            aid,
+            game_name,
+            getattr(bridge, "_steam_path", "") or "",
+            "",
+            entry=entry,
+            progress=lambda msg: bridge._emit_task_progress("restore_game_saves", msg),
+        )
+
+    def _on_done(result):
+        payload = result if isinstance(result, dict) else {"ok": False, "msg": str(result)}
+        bridge._emit_task_result(
+            "restore_game_saves",
+            bool(payload.get("ok")),
+            payload.get("msg") or "",
+            app_id=aid,
+            **{k: v for k, v in payload.items() if k not in ("ok",)},
+        )
+
+    bridge._run_async(
+        _do,
+        on_done=_on_done,
+        on_error=lambda e: bridge._emit_task_result("restore_game_saves", False, str(e), app_id=aid),
+    )
+
+
+def _bridge_backup_game_saves(bridge, app_id, game_name=""):
+    aid = str(app_id or "").strip()
+
+    def _do():
+        from sff.cloud.save_sync import backup_game, steam32_id
+        steam_path = getattr(bridge, "_steam_path", "") or ""
+        return backup_game(
+            aid, game_name, steam_path, steam32_id(steam_path),
+            progress=lambda msg: bridge._emit_task_progress("backup_game_saves", msg),
+        )
+
+    def _on_done(result):
+        payload = result if isinstance(result, dict) else {"ok": False, "msg": str(result)}
+        msg = payload.get("msg")
+        if not msg:
+            if payload.get("gdrive"):
+                msg = "Zapis wrzucony na Google Drive."
+            elif payload.get("local"):
+                msg = "Lokalna kopia zapisu gotowa."
+            elif payload.get("skipped"):
+                msg = "Nie znalazłem plików zapisu."
+            else:
+                msg = "Backup zapisu nie wyszedł."
+        bridge._emit_task_result(
+            "backup_game_saves",
+            bool(payload.get("ok")),
+            msg,
+            app_id=aid,
+            **{k: v for k, v in payload.items() if k not in ("ok",)},
+        )
+
+    bridge._run_async(
+        _do,
+        on_done=_on_done,
+        on_error=lambda e: bridge._emit_task_result("backup_game_saves", False, str(e), app_id=aid),
+    )
+

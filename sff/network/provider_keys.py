@@ -8,8 +8,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
+HUBCAP_STATS_PAGE = "https://hubcapmanifest.com/api-keys/stats"
+
 PROVIDER_PAGES = {
-    "Hubcap": "https://hubcap.pages.dev",
+    "Hubcap": HUBCAP_STATS_PAGE,
     "Ryuu": "https://generator.ryuu.lol",
     "DepotBox": "https://depotbox.org",
 }
@@ -25,13 +27,14 @@ def _present(value) -> str:
     return str(value or "").strip()
 
 
-def _check_hubcap(key: str) -> bool:
+def _check_hubcap(key: str):
+    """True = key accepted, False = 401/403, None = network/unknown (do not nag)."""
     try:
         from sff.network.store_browser import StoreApiClient
-        return bool(StoreApiClient.validate_api_key(key))
+        return StoreApiClient.validate_api_key(key)
     except Exception as exc:
-        logger.debug("Hubcap key probe failed: %s", exc)
-        return False
+        logger.info("Hubcap key probe failed: %s", exc)
+        return None
 
 
 def _check_depotbox(key: str) -> bool:
@@ -89,7 +92,7 @@ def check_provider_keys() -> dict:
     }
     if hubcap:
         result["hubcap"]["ok"] = _check_hubcap(hubcap)
-        if not result["hubcap"]["ok"]:
+        if result["hubcap"]["ok"] is False:
             result["invalid"].append("Hubcap")
     if ryuu:
         result["ryuu"]["ok"] = _check_ryuu(ryuu)

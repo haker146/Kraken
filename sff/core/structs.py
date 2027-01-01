@@ -214,6 +214,9 @@ class Settings(Enum):
         SettingCustomTypes.FILE,
     )
     STEAM_WEB_API_KEY = SettingItem("steam_web_api_key", "Steam Web API Key", True, str)
+    GEMINI_API_KEY = SettingItem("gemini_api_key", "Google AI Studio (Gemini) API Key", True, str)
+    GEMINI_MODEL = SettingItem("gemini_model", "Gemini model for label triage", False, str)
+    GEMINI_ENABLED = SettingItem("gemini_enabled", "Use Gemini to normalize ambiguous DRM labels", False, bool)
     PLAY_MUSIC = SettingItem("play_music", "Play Music", False, bool)
     THEME = SettingItem("theme", "Theme", False, str)
     UI_THEME = SettingItem("ui_theme", "React UI Theme (default / hogwarts / cyberpunk / rdr2 / indiana)", False, str)
@@ -254,13 +257,30 @@ class Settings(Enum):
     ACTIVE_UNLOCKER_PER_GAME = SettingItem("active_unlocker_per_game", "Active DLC Unlocker Per Game", False, dict)
     DLC_UNLOCKER_CACHE_DIR = SettingItem("dlc_unlocker_cache", "DLC Unlocker Cache Directory", False, str)
     # DLC Unlocker mode (CreamInstaller-compatible)
-    USE_SMOKEAPI = SettingItem("use_smokeapi", "Prefer SmokeAPI over CreamAPI (Steam)", False, bool)
+    USE_SMOKEAPI = SettingItem(
+        "use_smokeapi",
+        "Prefer SmokeAPI for extra DLC on games you own (never the Kraken default)",
+        False,
+        bool,
+    )
+    CRACK_MAX_ARCHIVE_MB = SettingItem(
+        "crack_max_archive_mb",
+        "Treat a catalog download as a full dump above this size (MB)",
+        False,
+        str,
+    )
     HIDE_STORE_IMAGES = SettingItem("hide_store_images", "Hide Store Images", False, bool)
     USE_MANIFEST_PINS = SettingItem("use_manifest_pins", "Use Pinned Manifest Versions from Lua", False, bool)
     MANIFEST_PINS_ASKED = SettingItem("manifest_pins_asked", "Manifest Pin Prompt Shown (managed automatically)", False, bool)
 
     AUTO_CHECK_MANIFEST_UPDATES = SettingItem("auto_check_manifest_updates", "Auto-check game updates on startup", False, bool)
     GAME_AUTO_UPDATE_MAP = SettingItem("game_auto_update_map", "Per-game auto update settings (JSON map)", False, dict)
+    GAME_UNLOCK_MODE_MAP = SettingItem(
+        "game_unlock_mode_map",
+        "Per-game license source: kraken (LumaCore+Lua) or owned (real Steam)",
+        False,
+        dict,
+    )
     MANIFESTHUB_API_KEY = SettingItem("manifesthub_api_key", "ManifestHub API Key (manifesthub2.filegear-sg.me, 24h)", True, str)
     MANIFESTHUB_KEY_EXPIRY = SettingItem("manifesthub_key_expiry", "ManifestHub Key Expiry (UTC epoch, managed automatically)", False, str)
     LANGUAGE = SettingItem("language", "Language (Requires Restart)", False, list(SupportedLanguages))
@@ -284,6 +304,16 @@ class Settings(Enum):
     CLOUD_CUSTOM_SAVE_PATHS = SettingItem(
         "cloud_custom_save_paths",
         "Custom Save Paths Per Game (managed via Cloud Saves UI)",
+        False, str,
+    )
+    CLOUD_SYNC_GAMES = SettingItem(
+        "cloud_sync_games",
+        "Games with Google Drive save sync enabled",
+        False, str,
+    )
+    CLOUD_RESTORE_DISMISSED = SettingItem(
+        "cloud_restore_dismissed",
+        "Dismissed Google Drive save-restore prompts",
         False, str,
     )
     CLOSE_TO_TRAY = SettingItem("close_to_tray", "Close button hides to tray (off = quit)", False, bool)
@@ -315,6 +345,12 @@ class Settings(Enum):
     STORE_SHOW_SOFTWARE = SettingItem("store_show_software", "Show software in Store", False, bool)
     STORE_BLOCK_NSFW = SettingItem("store_block_nsfw", "Block NSFW content in Store", False, bool)
     LIVE_LOG_MAX_LINES = SettingItem("live_log_max_lines", "Live Log Line Limit", False, str)
+    LOG_RETENTION_DAYS = SettingItem(
+        "log_retention_days",
+        "Delete debug.log entries older than this many days (0 = keep forever)",
+        False,
+        str,
+    )
     # LumaCore version tracking. Both fields are managed by sff.lumacore_setup
     # and never surface in the Settings UI directly.
     LUMACORE_INSTALLED_VERSION = SettingItem(
@@ -428,6 +464,18 @@ class Settings(Enum):
     KRAKEN_FAVORITES = SettingItem(
         "kraken_favorites",
         "Favorite App IDs (JSON list, managed automatically)",
+        False,
+        str,
+    )
+    KRAKEN_WATCHLIST = SettingItem(
+        "kraken_watchlist",
+        "Watchlist App IDs (JSON list, managed automatically)",
+        False,
+        str,
+    )
+    KRAKEN_WATCHLIST_SEEN = SettingItem(
+        "kraken_watchlist_seen",
+        "Watchlist last-seen pack fingerprints (JSON map, managed automatically)",
         False,
         str,
     )

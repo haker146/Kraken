@@ -129,6 +129,11 @@ except Exception as e:
 logger = logging.getLogger("sff")
 logger.setLevel(logging.DEBUG)
 try:
+    from sff.core.log_retention import prune_debug_log
+    prune_debug_log()
+except Exception:
+    pass
+try:
     fh = logging.FileHandler(str(sff_data_dir() / "debug.log"), encoding="utf-8", errors="replace")
     fh.setFormatter(
         logging.Formatter(

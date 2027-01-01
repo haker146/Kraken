@@ -162,20 +162,28 @@ const RULES = [
   [/battle\.?net|blizzard/i, 'battlenet'],
   [/\bgog\b/i, 'gog'],
   [/microsoft|uwp|xbox/i, 'microsoft'],
+  [/steamstub/i, 'steam'],
   [/steam|ceg/i, 'steam'],
 ];
 
+const PLACEHOLDER_RE = /^(tbd|tba|n\/?a|n\.a\.|na|unknown|unk|null|to be (determined|announced|decided)|coming soon|-+|\?+)$/i;
+
+export function isPlaceholderDrm(value) {
+  return !String(value || '').trim() || PLACEHOLDER_RE.test(String(value).trim());
+}
+
 export function parseDrmTokens(raw) {
   const text = String(raw || '').trim();
-  if (!text || /^(none|n\/a|unknown)$/i.test(text)) return [];
+  if (!text || PLACEHOLDER_RE.test(text) || /^none$/i.test(text)) return [];
   return text
     .split(/\s*(?:\+|\/|,|&|\band\b)\s*/i)
     .map((part) => part.trim())
-    .filter(Boolean);
+    .filter((part) => part && !PLACEHOLDER_RE.test(part));
 }
 
 export function resolveDrmId(token) {
   const value = String(token || '');
+  if (isPlaceholderDrm(value)) return 'steam';
   for (const [re, id] of RULES) {
     if (re.test(value)) return id;
   }
@@ -188,6 +196,7 @@ export function drmCardsFor(protection) {
   const cards = [];
   for (const token of tokens) {
     const id = resolveDrmId(token);
+    if (id === 'generic' && isPlaceholderDrm(token)) continue;
     if (seen.has(id)) continue;
     seen.add(id);
     const entry = DRM_ENTRIES[id] || DRM_ENTRIES.generic;
@@ -201,8 +210,20 @@ export function drmCardsFor(protection) {
 }
 
 export function isSteamOnlyProtection(protection) {
+  if (isPlaceholderDrm(protection)) return true;
   const cards = drmCardsFor(protection);
-  return cards.length > 0 && cards.every((card) => card.id === 'steam');
+  if (!cards.length) return true;
+  return cards.every((card) => card.id === 'steam');
+}
+
+export function isSteamEnough(protection, info = {}) {
+  if (isDenuvoRemoved(protection, info)) return true;
+  if (info.can_install || info.fix?.href) return false;
+  if (info.needs_crack_file) return false;
+  if (info.steam_only === false) return false;
+  const launchers = info.launchers;
+  if (Array.isArray(launchers) && launchers.length) return false;
+  return isSteamOnlyProtection(protection);
 }
 
 export function isDenuvoRemoved(protection, extra) {

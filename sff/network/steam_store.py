@@ -660,3 +660,166 @@ def get_app_name_from_store(app_id):
         if len(parts) == 2 and parts[0].strip().endswith("%"):
             name = parts[1].strip()
     return name if name else None
+
+
+# Official Steam genre / popular-tag ids used by the in-app Store bar.
+STEAM_BROWSE_TAGS = (
+    (19, "Action", "Akcja"),
+    (21, "Adventure", "Przygodowe"),
+    (597, "Casual", "Casual"),
+    (492, "Indie", "Indie"),
+    (122, "RPG", "RPG"),
+    (599, "Simulation", "Symulatory"),
+    (9, "Strategy", "Strategiczne"),
+    (701, "Sports", "Sport"),
+    (699, "Racing", "Wyścigi"),
+    (1667, "Horror", "Horror"),
+    (3859, "Multiplayer", "Multiplayer"),
+    (4182, "Singleplayer", "Singleplayer"),
+    (1775, "Puzzle", "Puzzle"),
+    (1774, "Fighting", "Fighting"),
+    (1676, "RTS", "RTS"),
+    (3810, "Sandbox", "Sandbox"),
+    (1695, "Open World", "Open World"),
+    (3942, "Sci-fi", "Sci-fi"),
+    (1663, "FPS", "FPS"),
+    (1742, "Story Rich", "Story Rich"),
+    (3871, "2D", "2D"),
+    (4191, "3D", "3D"),
+    (1664, "Puzzle", "Puzzle"),
+    (1685, "Co-op", "Co-op"),
+    (3843, "Online Co-Op", "Online Co-Op"),
+    (1756, "Great Soundtrack", "Soundtrack"),
+    (3987, "Historical", "Historical"),
+    (4166, "Atmospheric", "Atmospheric"),
+    (4667, "VR", "VR"),
+    (3839, "First-Person", "First-Person"),
+    (1697, "Third Person", "Third Person"),
+    (1645, "Tower Defense", "Tower Defense"),
+    (4328, "City Builder", "City Builder"),
+    (113, "Free to Play", "Free to Play"),
+    (1755, "Massively Multiplayer", "MMO"),
+    (1716, "Roguelike", "Roguelike"),
+    (3959, "Roguelite", "Roguelite"),
+    (1659, "Zombies", "Zombies"),
+    (1702, "Crafting", "Crafting"),
+    (84, "Design & Illustration", "Design"),
+)
+
+STEAM_BROWSE_SORTS = (
+    ("all", ""),
+    ("popularnew", "popularnew"),
+    ("recent", "recent"),
+    ("topsellers", "topsellers"),
+    ("reviews", "reviews"),
+    ("comingsoon", "comingsoon"),
+)
+
+_SEARCH_CARD_RE = re.compile(
+    r'data-ds-appid="(\d+)"[\s\S]{0,2500}?<span class="title">([^<]+)</span>',
+    re.IGNORECASE,
+)
+_SEARCH_APPID_RE = re.compile(r'data-ds-appid="(\d+)"')
+_SEARCH_IMG_RE = re.compile(r'<img[^>]+src="([^"]+)"', re.I)
+_UNHASHED_CAPSULE = (
+    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{aid}/capsule_616x353.jpg"
+)
+
+
+def _card_image_url(html, start, app_id):
+    chunk = html[start:start + 2500]
+    match = _SEARCH_IMG_RE.search(chunk)
+    raw = (match.group(1) if match else "").replace("&amp;", "&").strip()
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    if raw.startswith("https://") or raw.startswith("http://"):
+        return raw
+    return _UNHASHED_CAPSULE.format(aid=app_id)
+
+
+def search_store_browse(tag="", start=0, count=12, sort_key="all"):
+    """Steam store search/results — official tag + filter, not games.json."""
+    from urllib.parse import urlencode
+
+    start = max(0, int(start or 0))
+    count = max(1, min(50, int(count or 12)))
+    params = {
+        "query": "",
+        "start": str(start),
+        "count": str(count),
+        "infinite": "1",
+        "cc": "PL",
+        "l": "polish",
+        "category1": "998",
+    }
+    tag_id = str(tag or "").strip()
+    if tag_id.isdigit():
+        params["tags"] = tag_id
+    key = str(sort_key or "all").strip().lower()
+    if key in ("updated", "relevance", ""):
+        key = "all"
+    if key == "reviews":
+        params["sort_by"] = "Reviews_DESC"
+    elif key in ("popularnew", "recent", "topsellers", "comingsoon", "popularcomingsoon"):
+        params["filter"] = key
+    url = "https://store.steampowered.com/search/results/?" + urlencode(params)
+    html = ""
+    total = 0
+    try:
+        resp = httpx.get(
+            url,
+            timeout=_STORE_TIMEOUT,
+            headers={
+                "User-Agent": _USER_AGENT,
+                "Accept-Language": "pl-PL,pl;q=0.9,en;q=0.8",
+            },
+            follow_redirects=True,
+        )
+        if resp.status_code != 200:
+            logger.debug("Steam browse HTTP %s", resp.status_code)
+            return {"games": [], "total": 0}
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if "json" in ctype:
+            payload = resp.json()
+            html = str(payload.get("results_html") or "")
+            try:
+                total = int(payload.get("total_count") or 0)
+            except (TypeError, ValueError):
+                total = 0
+        else:
+            html = resp.text
+    except (httpx.TimeoutException, httpx.RequestError, ValueError) as exc:
+        logger.debug("Steam browse failed: %s", exc)
+        return {"games": [], "total": 0}
+
+    games = []
+    seen = set()
+    for match in _SEARCH_CARD_RE.finditer(html or ""):
+        aid = match.group(1)
+        name = (match.group(2) or "").strip()
+        if not aid or aid in seen or not name:
+            continue
+        seen.add(aid)
+        games.append({
+            "app_id": int(aid),
+            "name": name,
+            "image_url": _card_image_url(html, match.start(), aid),
+            "source": "steam_search",
+        })
+    if not games:
+        for aid in _SEARCH_APPID_RE.findall(html or ""):
+            if aid in seen:
+                continue
+            seen.add(aid)
+            pos = html.find(f'data-ds-appid="{aid}"')
+            games.append({
+                "app_id": int(aid),
+                "name": f"App {aid}",
+                "image_url": _card_image_url(html, max(pos, 0), aid),
+                "source": "steam_search",
+            })
+    if not total:
+        total = start + len(games)
+        if len(games) >= count:
+            total += count
+    return {"games": games, "total": total, "has_fallback_data": False}

@@ -2,16 +2,19 @@ import React, { Suspense, lazy } from 'react';
 import Sidebar from './components/Sidebar';
 import { useAppStore } from './store/useAppStore';
 import { bridge } from './lib/bridge';
-import { applyUiTheme, readStoredUiTheme } from './lib/theme';
+import { applyLiteMode, applyUiTheme, readStoredLiteMode, readStoredUiTheme } from './lib/theme';
+import { persistLang, readStoredLang } from './lib/i18n';
 import { FEATURED, preloadSteamArt } from './data/homeFeatured';
 import LumaCoreModal from './components/LumaCoreModal';
 import DevConsole from './components/DevConsole';
 import ToastHost from './components/ToastHost';
+import CommandPalette from './components/CommandPalette';
 import ThemeAtmosphere from './components/ThemeAtmosphere';
 import { GameContextHost } from './components/ContextMenu';
 import DownloadBar from './components/DownloadBar';
 import ProviderKeyDialog from './components/ProviderKeyDialog';
 import TutorialOverlay from './components/TutorialOverlay';
+import SaveRestoreModal, { useSaveRestoreOffers } from './components/SaveRestoreModal';
 import './App.css';
 
 const Home = lazy(() => import('./pages/Home'));
@@ -23,8 +26,9 @@ const CloudSaves = lazy(() => import('./pages/CloudSaves'));
 const Logs = lazy(() => import('./pages/Logs'));
 const FixGame = lazy(() => import('./pages/FixGame'));
 const Tools = lazy(() => import('./pages/Tools'));
+const Assistant = lazy(() => import('./pages/Assistant'));
 
-const PERSISTED = new Set(['home', 'store', 'library']);
+const PERSISTED = new Set(['home', 'store', 'library', 'assistant']);
 
 function renderPage(id) {
   switch (id) {
@@ -36,6 +40,7 @@ function renderPage(id) {
     case 'tools': return <Tools />;
     case 'settings': return <Settings />;
     case 'logs': return <Logs />;
+    case 'assistant': return <Assistant />;
     default: return <Home />;
   }
 }
@@ -62,14 +67,29 @@ class PageErrorBoundary extends React.Component {
       this.setState({ error: null });
     }
   }
+  handleRetry = () => {
+    this.setState({ error: null });
+  };
+  handleGoHome = () => {
+    this.setState({ error: null });
+    useAppStore.getState().setActivePage('home');
+  };
   render() {
     if (this.state.error) {
       return (
         <div className="page-fallback">
           <span>This page failed to load.</span>
-          <span style={{ color: '#94a3b8', fontSize: 12 }}>
+          <span style={{ color: 'var(--t-secondary)', fontSize: 12, maxWidth: 480, textAlign: 'center', userSelect: 'text' }}>
             {String(this.state.error?.message || this.state.error)}
           </span>
+          <div className="page-fallback-actions">
+            <button type="button" className="btn-ui btn-ui-primary" onClick={this.handleRetry}>
+              Retry
+            </button>
+            <button type="button" className="btn-ui btn-ui-ghost" onClick={this.handleGoHome}>
+              Home
+            </button>
+          </div>
         </div>
       );
     }
@@ -95,41 +115,66 @@ function dismissBootChrome() {
 
 function feedHasItems(feed) {
   if (!feed || typeof feed !== 'object') return false;
-  return ['top_sellers', 'most_played', 'new_releases'].some(
+  return ['featured', 'top_sellers', 'most_played', 'new_releases'].some(
     (key) => Array.isArray(feed[key]) && feed[key].length > 0,
   );
 }
 
+function featuredWarmupList(feed) {
+  const rows = Array.isArray(feed?.featured) ? feed.featured : [];
+  const slides = rows
+    .map((g) => ({ id: String(g.app_id || g.id || ''), name: g.name || '' }))
+    .filter((g) => g.id);
+  return slides.length >= 4 ? slides : FEATURED;
+}
+
 async function waitForHomeWarmup() {
   setBootMessage('Loading storefront…');
+  let feedData = null;
   let feedReady = false;
   try {
-    const raw = window.Bridge?.get_home_feed_cached?.();
-    const data = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
-    feedReady = feedHasItems(data);
+    const raw = await Promise.race([
+      bridge.call('get_home_feed_cached'),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    feedData = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
+    feedReady = feedHasItems(feedData);
   } catch { /* ignore */ }
 
   if (!feedReady) {
-    try { window.Bridge?.get_home_feed?.(); } catch { /* ignore */ }
+    try { await bridge.call('get_home_feed'); } catch { /* ignore */ }
     feedReady = await new Promise((resolve) => {
       const finish = (ok) => {
-        try { window.Bridge?.task_finished?.disconnect?.(handler); } catch { /* ignore */ }
+        try { unsub?.(); } catch { /* ignore */ }
         resolve(ok);
       };
-      const handler = (raw) => {
+      const unsub = bridge.on('task_finished', (raw) => {
         try {
           const evt = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          if (evt?.task === 'home_feed') finish(feedHasItems(evt.data));
+          if (evt?.task === 'home_feed') {
+            if (feedHasItems(evt.data)) feedData = evt.data;
+            finish(feedHasItems(evt.data));
+          }
         } catch { /* ignore */ }
-      };
-      try { window.Bridge?.task_finished?.connect?.(handler); } catch { /* ignore */ }
+      });
       setTimeout(() => finish(false), 4500);
     });
   }
 
   setBootMessage('Warming artwork…');
+  let warmupSlides = featuredWarmupList(feedData);
+  if (warmupSlides === FEATURED) {
+    try {
+      const raw = await Promise.race([
+        bridge.call('get_home_feed_cached'),
+        new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+      ]);
+      const data = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw;
+      warmupSlides = featuredWarmupList(data);
+    } catch { /* keep FEATURED */ }
+  }
   await Promise.race([
-    Promise.all(FEATURED.slice(0, 4).map((g) => preloadSteamArt(g.id, 'hero'))),
+    Promise.all(warmupSlides.slice(0, 4).map((g) => preloadSteamArt(g.id, 'hero'))),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]);
   return feedReady;
@@ -142,6 +187,11 @@ export default function App() {
   const setUiTheme = useAppStore(s => s.setUiTheme);
   const [lumaModalOpen, setLumaModalOpen] = React.useState(false);
   const [devConsoleOpen, setDevConsoleOpen] = React.useState(false);
+  const saveRestore = useSaveRestoreOffers();
+  const saveRestoreRefreshRef = React.useRef(saveRestore.refresh);
+  React.useEffect(() => {
+    saveRestoreRefreshRef.current = saveRestore.refresh;
+  }, [saveRestore.refresh]);
 
   React.useEffect(() => {
     const handleOpenLC = () => setLumaModalOpen(true);
@@ -166,6 +216,8 @@ export default function App() {
 
   React.useEffect(() => {
     applyUiTheme(readStoredUiTheme());
+    applyLiteMode(readStoredLiteMode());
+    persistLang(readStoredLang());
     const fallback = setTimeout(() => {
       setBootMessage('Opening Kraken…');
       dismissBootChrome();
@@ -204,11 +256,49 @@ export default function App() {
       }).catch(() => {});
     };
 
+    const applyManifestProgress = (raw) => {
+      try {
+        const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        const appId = String(payload?.app_id || '');
+        if (!appId) return;
+        const status = String(payload.status || '');
+        const progress = Number(payload.progress);
+        const hasProgress = Number.isFinite(progress) && progress >= 0;
+        const failed = Boolean(payload.error) || /error|failed/i.test(status);
+        const done = !failed && hasProgress && progress >= 100;
+        const patch = { status, error: failed, active: !failed && !done };
+        if (hasProgress) patch.progress = progress;
+        useAppStore.getState().patchManifestJob(appId, patch);
+      } catch { /* ignore */ }
+    };
+
+    const unsubProg = bridge.on('download_progress', applyManifestProgress);
+
     const unsubLib = bridge.on('task_finished', (raw) => {
       try {
         const evt = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (evt.task === 'library_loaded') {
           useAppStore.getState().applyLibraryPayload(evt.games);
+          if (!window.__KRAKEN_SAVE_SYNC) {
+            window.__KRAKEN_SAVE_SYNC = true;
+            bridge.invokeAsync('run_save_sync', [], 'save_sync', null, 300000).catch(() => {});
+            saveRestoreRefreshRef.current?.();
+          }
+        }
+        if (evt.task === 'download_fastest' || evt.task === 'download_ddmod') {
+          const appId = String(evt.app_id || '');
+          if (appId) {
+            useAppStore.getState().patchManifestJob(appId, {
+              active: false,
+              error: !evt.success,
+              status: evt.message || (evt.success ? 'Complete' : 'Download failed'),
+              ...(evt.success ? { progress: 100 } : {}),
+            });
+          }
+          if (evt.success) {
+            try { window.Bridge?.load_library?.(); } catch { /* ignore */ }
+            setTimeout(() => saveRestoreRefreshRef.current?.(), 2500);
+          }
         }
         if (evt.task === 'lumacore_patterns_updated' || evt.task === 'restart_steam') {
           useAppStore.getState().setLumaCore({
@@ -252,6 +342,11 @@ export default function App() {
         const ids = typeof fav === 'string' ? JSON.parse(fav || '[]') : fav;
         if (Array.isArray(ids)) useAppStore.getState().setFavorites(ids);
       } catch { /* ignore */ }
+      try {
+        const watched = await bridge.call('get_kraken_watchlist');
+        const items = typeof watched === 'string' ? JSON.parse(watched || '[]') : watched;
+        if (Array.isArray(items)) useAppStore.getState().setWatchlist(items);
+      } catch { /* ignore */ }
       import('./pages/Store');
       import('./pages/Library');
 
@@ -283,6 +378,7 @@ export default function App() {
     return () => {
       clearInterval(interval);
       unsubLib?.();
+      unsubProg?.();
     };
   }, []);
 
@@ -302,7 +398,7 @@ export default function App() {
       <ThemeAtmosphere />
       <Sidebar />
       <main className="app-content">
-        {['home', 'store', 'library'].map(id => (
+        {['home', 'store', 'library', 'assistant'].map(id => (
           seen.has(id) ? (
             <div
               key={id}
@@ -338,9 +434,17 @@ export default function App() {
       />
       <DownloadBar />
       <ToastHost />
+      <CommandPalette />
       <ProviderKeyDialog />
       <TutorialOverlay />
       <GameContextHost />
+      <SaveRestoreModal
+        offer={saveRestore.current}
+        busy={saveRestore.busy}
+        onRestore={saveRestore.restore}
+        onSkip={saveRestore.skip}
+        onClose={saveRestore.close}
+      />
     </div>
   );
 }

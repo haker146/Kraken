@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Heart, Settings, Trash2, HardDrive, ChevronRight,
-  FolderOpen, RefreshCw, Play, Download,
+  FolderOpen, RefreshCw, Play, Download, Bell,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { bridge } from '../lib/bridge';
@@ -11,7 +11,7 @@ import { gameNeedsDownload, installViaSteam } from '../lib/libraryActions';
 import './ContextMenu.css';
 
 export default function ContextMenu({
-  x, y, game, onClose, onSettings, onRemoveLibrary, onRemoveDisk, onFavorite,
+  x, y, game, onClose, onSettings, onRemoveLibrary, onRemoveDisk, onFavorite, onWatch,
   onPlay, onBrowseFiles, onVerifyFiles, onToggleAutoUpdate, onUpdateManifest
 }) {
   const ref = useRef(null);
@@ -37,7 +37,7 @@ export default function ContextMenu({
   }, [onClose]);
 
   const menuW = 268;
-  const menuH = 430;
+  const menuH = 490;
   const style = {
     left: Math.min(Math.max(8, x), window.innerWidth - menuW - 8),
     top: Math.min(Math.max(8, y), window.innerHeight - menuH - 8),
@@ -60,13 +60,13 @@ export default function ContextMenu({
         {gameNeedsDownload(game) ? (
           <CtxItem
             icon={Download}
-            label="Download"
-            sublabel="Opens Steam install dialog"
+            label="Download Game"
+            sublabel="Starts the Steam download"
             accent
             onClick={() => { onPlay?.(); onClose(); }}
           />
         ) : (
-          <CtxItem icon={Play} label="Play" accent onClick={() => { onPlay?.(); onClose(); }} />
+          <CtxItem icon={Play} label="Play Game" accent onClick={() => { onPlay?.(); onClose(); }} />
         )}
       </div>
 
@@ -99,6 +99,12 @@ export default function ContextMenu({
           icon={Heart}
           label={game.isFavorite ? 'Remove from Favourites' : 'Add to Favourites'}
           onClick={() => { onFavorite?.(); onClose(); }}
+        />
+        <CtxItem
+          icon={Bell}
+          label={game.isWatched ? 'Stop watching for pack' : 'Watch for pack'}
+          sublabel={game.isWatched ? 'Toast when a new catalog pack lands' : 'For unplayable titles waiting on a pack'}
+          onClick={() => { onWatch?.(); onClose(); }}
         />
         {isInstalled && (
           <>
@@ -212,6 +218,8 @@ export function GameContextHost() {
   const gameCtx = useAppStore((s) => s.gameCtx);
   const settingsGame = useAppStore((s) => s.settingsGame);
   const favorites = useAppStore((s) => s.favorites);
+  const watchlist = useAppStore((s) => s.watchlist);
+  const toggleWatch = useAppStore((s) => s.toggleWatch);
   const closeGameCtx = useAppStore((s) => s.closeGameCtx);
   const setSettingsGame = useAppStore((s) => s.setSettingsGame);
   const removeGame = useAppStore((s) => s.removeGame);
@@ -269,14 +277,18 @@ export function GameContextHost() {
           <ContextMenu
             x={gameCtx.x}
             y={gameCtx.y}
-            game={{ ...game, isFavorite: favorites.includes(String(game.app_id)) }}
+            game={{
+              ...game,
+              isFavorite: favorites.includes(String(game.app_id)),
+              isWatched: (watchlist || []).some((item) => String(item.app_id) === String(game.app_id)),
+            }}
             onClose={closeGameCtx}
             onSettings={() => setSettingsGame(game)}
             onPlay={() => play(game)}
             onBrowseFiles={() => browse(game)}
             onVerifyFiles={() => verify(game)}
             onToggleAutoUpdate={() => {
-              const next = !Boolean(game.auto_update);
+              const next = !game.auto_update;
               if (window.Bridge?.set_game_auto_update) window.Bridge.set_game_auto_update(String(game.app_id), next);
               patchGame(game.app_id, { auto_update: next });
             }}
@@ -284,6 +296,7 @@ export function GameContextHost() {
               if (window.Bridge?.check_game_update) window.Bridge.check_game_update(String(game.app_id));
             }}
             onFavorite={() => toggleFavorite(game.app_id)}
+            onWatch={() => toggleWatch(game.app_id, game.name)}
             onRemoveLibrary={() => removeManifest(game)}
             onRemoveDisk={() => uninstall(game)}
           />

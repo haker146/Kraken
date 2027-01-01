@@ -53,7 +53,8 @@ from PyQt6.QtWidgets import (
 )
 
 from sff.gui.log_window import GlobalLogWindow, QtLogHandler
-from sff.gui.themes import THEMES, theme_background
+from sff.gui.themes import THEMES, canonical_theme, theme_background, titlebar_colors
+from sff.gui.title_bar import TitleBarWidget
 from sff.i18n import T
 from sff.core.structs import MainMenu, MainReturnCode
 
@@ -146,7 +147,7 @@ class SFFMainWindow(QMainWindow):
         from sff.core.storage.settings import get_setting
         from sff.core.structs import Settings as _S
         _saved_theme = get_setting(_S.THEME)
-        self._current_theme = "steam"
+        self._current_theme = canonical_theme(_saved_theme)
         self._music_muted = False
         self._last_web_stdout_time = 0.0
         # Batched log forwarding to the web UI. Each emit crosses the
@@ -198,6 +199,13 @@ class SFFMainWindow(QMainWindow):
         self._worker = None
         self._worker_thread = None
         self.setWindowTitle("Kraken")
+        self.setWindowFlags(
+            Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+        )
         self.setMinimumSize(960, 700)
         geom = get_setting(_S.WINDOW_GEOMETRY)
         if geom:
@@ -218,6 +226,9 @@ class SFFMainWindow(QMainWindow):
 
         self._tb_buttons = None
         self._tb_max_btn = None
+        self._title_bar = TitleBarWidget(self, central)
+        self._title_bar.set_colors(**titlebar_colors(self._current_theme))
+        root_layout.addWidget(self._title_bar)
 
         # ── LumaCore status banner (hidden until a poll finds missing TOML) ──
         self._lumacore_banner = QLabel()
@@ -835,14 +846,8 @@ class SFFMainWindow(QMainWindow):
         else:
             sff_dir = Path(__file__).resolve().parent.parent
 
-        # Prioritize modern React WebUI, fallback to legacy webui
-        react_index = sff_dir / "webui_react" / "index.html"
-        legacy_index = sff_dir / "webui" / "index.html"
-
-        if react_index.exists():
-            self._web_index_path = react_index
-        else:
-            self._web_index_path = legacy_index
+        # Load modern React WebUI bundle
+        self._web_index_path = sff_dir / "webui_react" / "index.html"
 
         if self._web_index_path.exists():
             self._web_view.setUrl(QUrl.fromLocalFile(str(self._web_index_path)))
@@ -1366,6 +1371,8 @@ class SFFMainWindow(QMainWindow):
             from sff.core.storage.settings import set_setting
             from sff.core.structs import Settings as _S
             set_setting(_S.THEME, key)
+        if getattr(self, "_title_bar", None) is not None:
+            self._title_bar.set_colors(**titlebar_colors(key))
         self._apply_modern_window_styling()
 
     def _apply_modern_window_styling(self):
@@ -1422,14 +1429,17 @@ class SFFMainWindow(QMainWindow):
         except Exception:
             pass
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._apply_modern_window_styling()
-
     def changeEvent(self, event):
         super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            tb = getattr(self, "_title_bar", None)
+            if tb is not None:
+                tb.set_maximized(self.isMaximized())
         if event.type() == QEvent.Type.ActivationChange:
             self._apply_modern_window_styling()
+            tb = getattr(self, "_title_bar", None)
+            if tb is not None:
+                tb.set_active(self.isActiveWindow())
 
     # ── Log forwarding to web UI ────────────────────────────────
 
@@ -1828,14 +1838,23 @@ class SFFMainWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._restore_webview_gpu()
+        self._apply_modern_window_styling()
+        tb = getattr(self, "_title_bar", None)
+        if tb is not None:
+            tb.set_maximized(self.isMaximized())
+            tb.set_active(self.isActiveWindow())
         if sys.platform == "win32":
             try:
                 import ctypes
                 hwnd = int(self.winId())
                 GWL_STYLE = -16
                 WS_THICKFRAME = 0x00040000
+                WS_MAXIMIZEBOX = 0x00010000
+                WS_MINIMIZEBOX = 0x00020000
                 style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_STYLE)
-                ctypes.windll.user32.SetWindowLongW(hwnd, GWL_STYLE, style | WS_THICKFRAME)
+                ctypes.windll.user32.SetWindowLongW(
+                    hwnd, GWL_STYLE, style | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX
+                )
                 SWP_FRAMECHANGED = 0x0020
                 SWP_NOMOVE = 0x0002
                 SWP_NOSIZE = 0x0001

@@ -18,12 +18,10 @@
 
 import shutil
 import tempfile
-import zipfile
 from pathlib import Path
 
 from colorama import Fore, Style
 
-from sff.game.online_fix import _extract_archive_with_backup, _detect_archiver
 from sff.network.pixeldrain import _extract_pixeldrain_id, download_pixeldrain
 from sff.ui.prompts import prompt_select
 from sff.network.crack_catalog import prefetch, get_entries
@@ -58,24 +56,16 @@ def _badge_summary(game: dict) -> str:
     return ", ".join(sorted(badges)) if badges else ""
 
 
-def _extract_to_game_folder(archive_path: Path, game_folder: Path, game_name: str) -> bool:
-    ext = archive_path.suffix.lower()
+def _extract_to_game_folder(archive_path: Path, game_folder: Path, app_id="0", passwords=None) -> bool:
+    from sff.game.crack_apply import apply_to_game, passwords_for
+    pwds = passwords or passwords_for({}, {})
     try:
-        if ext == ".zip":
-            print(Fore.CYAN + "Extracting archive..." + Style.RESET_ALL)
-            from sff.zip import safe_extract_zip
-            with zipfile.ZipFile(archive_path, "r") as zf:
-                safe_extract_zip(zf, game_folder, pwd=b"cs.rin.ru")
+        result = apply_to_game(archive_path, game_folder, app_id or "0", passwords=pwds)
+        if result.get("ok"):
             print(Fore.GREEN + "Extraction complete." + Style.RESET_ALL)
             return True
-        else:
-            archiver_type, archiver_path = _detect_archiver()
-            if not archiver_type:
-                print(Fore.RED + "No archiver found. Install 7-Zip or WinRAR." + Style.RESET_ALL)
-                return False
-            return _extract_archive_with_backup(
-                str(archive_path), str(game_folder), archiver_type, archiver_path, game_name, pwd="cs.rin.ru"
-            )
+        print(Fore.RED + (result.get("msg") or "Extraction failed.") + Style.RESET_ALL)
+        return False
     finally:
         try:
             archive_path.unlink(missing_ok=True)
@@ -170,7 +160,13 @@ def apply_crack_fix(game_name: str, game_folder) -> bool:
             + Style.RESET_ALL
         )
 
-        if not _extract_to_game_folder(archive_path, game_folder, game_name):
+        from sff.game.crack_apply import passwords_for
+        if not _extract_to_game_folder(
+            archive_path,
+            game_folder,
+            str(chosen_game.get("appid") or chosen_game.get("app_id") or "0"),
+            passwords_for(chosen_fix, chosen_game),
+        ):
             return False
 
         print()

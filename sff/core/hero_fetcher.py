@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import re
@@ -144,8 +145,56 @@ def fetch_dynamic_hero_lists():
 
 _HOME_FEED_CACHE = None
 _HOME_FEED_AT = 0.0
-_HOME_FEED_TTL = 1800.0
+_HOME_FEED_TTL = 900.0
 _HOME_FEED_LOCK = threading.Lock()
+
+
+def _feed_cache_path():
+    try:
+        from sff.core.utils import sff_data_dir
+        return sff_data_dir() / "home_feed.json"
+    except Exception:
+        return None
+
+
+def _load_disk_feed():
+    path = _feed_cache_path()
+    if not path or not path.is_file():
+        return None, 0.0
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None, 0.0
+    if isinstance(data, dict) and isinstance(data.get("feed"), dict):
+        return data["feed"], float(data.get("at") or 0)
+    if isinstance(data, dict) and data.get("top_sellers"):
+        return data, 0.0
+    return None, 0.0
+
+
+def _save_disk_feed(feed, stamp):
+    path = _feed_cache_path()
+    if not path or not isinstance(feed, dict):
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"at": stamp, "feed": feed}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.debug("home feed disk save: %s", exc)
+
+
+def _daily_shuffle(items, salt=""):
+    day = time.strftime("%Y-%m-%d")
+    keyed = []
+    for index, item in enumerate(items or []):
+        aid = str((item or {}).get("app_id") or "")
+        digest = hashlib.md5(f"{day}:{salt}:{aid}:{index}".encode("utf-8")).hexdigest()
+        keyed.append((digest, item))
+    keyed.sort(key=lambda row: row[0])
+    return [row[1] for row in keyed]
 
 _STEAM_STORE_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -268,7 +317,8 @@ def _featuredcategories_bucket(payload, key):
 def _recommended_like(library_app_ids):
     recommended = []
     seen = set(str(x) for x in (library_app_ids or []) if str(x).strip())
-    seeds = [aid for aid in seen if aid][:4]
+    rotated = _daily_shuffle([{"app_id": aid} for aid in seen], "morelike-seeds")
+    seeds = [row["app_id"] for row in rotated[:6]]
     for seed in seeds:
         if len(recommended) >= 16:
             break
@@ -334,17 +384,59 @@ def _store_art_map(app_ids):
                 continue
             assets = item.get("assets") or {}
             fmt = assets.get("asset_url_format") or ""
-            wide = _asset_url(fmt, assets.get("main_capsule") or assets.get("header"))
-            cover = _asset_url(fmt, assets.get("library_capsule") or assets.get("library_hero"))
+            hero = _asset_url(
+                fmt,
+                assets.get("library_hero")
+                or assets.get("library_hero_2x")
+                or assets.get("raw_page_background")
+                or assets.get("page_background")
+                or assets.get("hero_capsule")
+                or assets.get("header")
+                or assets.get("main_capsule"),
+            )
+            wide = _asset_url(fmt, assets.get("main_capsule") or assets.get("header") or assets.get("hero_capsule"))
+            cover = _asset_url(fmt, assets.get("library_capsule") or assets.get("library_hero") or assets.get("header"))
+            logo = _asset_url(
+                fmt,
+                assets.get("library_logo")
+                or assets.get("library_logo_2x")
+                or assets.get("logo"),
+            )
             aid = str(item.get("appid") or item.get("id") or "")
-            if aid and (wide or cover):
-                art[aid] = {"wide": wide, "cover": cover}
+            if aid and (hero or wide or cover or logo):
+                art[aid] = {"hero": hero, "wide": wide, "cover": cover, "logo": logo}
     return art
+
+
+def _take_named(rows, seen, limit=None):
+    out = []
+    for row in rows or []:
+        aid = str((row or {}).get("app_id") or "").strip()
+        name = str((row or {}).get("name") or "").strip()
+        if not aid or aid in seen or _is_home_skip(name, aid):
+            continue
+        seen.add(aid)
+        out.append(row)
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def _build_featured(feed):
+    seen = set()
+    pool = []
+    pool.extend(_take_named(feed.get("specials"), seen, 6))
+    pool.extend(_take_named(feed.get("new_releases"), seen, 6))
+    pool.extend(_take_named(feed.get("coming_soon"), seen, 4))
+    pool.extend(_take_named(feed.get("top_sellers"), seen, 4))
+    pool.extend(_take_named(feed.get("recently_cracked"), seen, 4))
+    pool.extend(_take_named(feed.get("most_played"), seen, 4))
+    feed["featured"] = _daily_shuffle(pool, "hero")[:8]
 
 
 def _apply_store_art(feed):
     ids = []
-    buckets = ("top_sellers", "coming_soon", "most_played", "new_releases", "recommended")
+    buckets = ("top_sellers", "coming_soon", "most_played", "new_releases", "recommended", "specials", "featured", "recently_cracked")
     for key in buckets:
         for row in feed.get(key) or []:
             ids.append(row.get("app_id"))
@@ -360,22 +452,41 @@ def _apply_store_art(feed):
                 row["image_url"] = found["wide"]
             if found.get("cover"):
                 row["cover_url"] = found["cover"]
+            if found.get("hero"):
+                row["hero_url"] = found["hero"]
+            if found.get("logo"):
+                row["logo_url"] = found["logo"]
 
 
 def peek_home_feed():
-    return _HOME_FEED_CACHE
+    global _HOME_FEED_CACHE, _HOME_FEED_AT
+    if _HOME_FEED_CACHE:
+        return _HOME_FEED_CACHE
+    feed, stamp = _load_disk_feed()
+    if feed:
+        _HOME_FEED_CACHE = feed
+        _HOME_FEED_AT = stamp or time.time()
+        return feed
+    return None
 
 
 def fetch_home_feed(force: bool = False, library_app_ids=None):
     """Steam store rails: bestsellers, new, upcoming, recommended."""
     global _HOME_FEED_CACHE, _HOME_FEED_AT
     with _HOME_FEED_LOCK:
+        if not _HOME_FEED_CACHE:
+            disk, stamp = _load_disk_feed()
+            if disk:
+                _HOME_FEED_CACHE = disk
+                _HOME_FEED_AT = stamp
         now = time.time()
+        featured_rows = (_HOME_FEED_CACHE or {}).get("featured") or []
         if (
             not force
             and _HOME_FEED_CACHE
             and (now - _HOME_FEED_AT) < _HOME_FEED_TTL
-            and any(_HOME_FEED_CACHE.get(k) for k in ("top_sellers", "new_releases", "coming_soon"))
+            and any(_HOME_FEED_CACHE.get(k) for k in ("top_sellers", "new_releases", "coming_soon", "featured"))
+            and any((row or {}).get("logo_url") for row in featured_rows)
         ):
             return _HOME_FEED_CACHE
 
@@ -385,6 +496,9 @@ def fetch_home_feed(force: bool = False, library_app_ids=None):
             "most_played": [],
             "new_releases": [],
             "recommended": [],
+            "specials": [],
+            "featured": [],
+            "recently_cracked": [],
             "names": {},
         }
 
@@ -422,6 +536,7 @@ def fetch_home_feed(force: bool = False, library_app_ids=None):
         except Exception as exc:
             logger.warning("Home feed featuredcategories failed: %s", exc)
 
+        _absorb("specials", _featuredcategories_bucket(featured, "specials"))
         _absorb("top_sellers", _steam_search_category("globaltopsellers") or _featuredcategories_bucket(featured, "top_sellers"))
         if not feed["top_sellers"]:
             _absorb("top_sellers", _steam_search_category("topsellers"))
@@ -454,10 +569,18 @@ def fetch_home_feed(force: bool = False, library_app_ids=None):
 
         if library_app_ids:
             _absorb("recommended", _recommended_like(library_app_ids))
+        if not feed["recommended"]:
+            discovery = _daily_shuffle(
+                (feed.get("specials") or []) + (feed.get("new_releases") or []) + (feed.get("coming_soon") or []),
+                "recommended",
+            )
+            _absorb("recommended", discovery)
 
+        _build_featured(feed)
         _apply_store_art(feed)
 
-        if any(feed.get(k) for k in ("top_sellers", "new_releases", "coming_soon", "recommended")):
+        if any(feed.get(k) for k in ("top_sellers", "new_releases", "coming_soon", "featured", "recommended")):
             _HOME_FEED_CACHE = feed
             _HOME_FEED_AT = time.time()
+            _save_disk_feed(feed, _HOME_FEED_AT)
         return feed

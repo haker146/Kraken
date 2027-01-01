@@ -60,15 +60,10 @@ locales_dir = os.path.join(spec_root, 'sff', 'locales')
 if os.path.exists(locales_dir):
     datas.append((locales_dir, 'sff/locales'))
 
-# Include fallback depot keys/tokens from sff/lua/
+# Include fallback depot keys/tokens from sff/lua/ (includes fallback_depotkeys.json)
 lua_dir = os.path.join(spec_root, 'sff', 'lua')
 if os.path.exists(lua_dir):
     datas.append((lua_dir, 'sff/lua'))
-
-# Include fallback depot keys database
-fallback_db = os.path.join(spec_root, 'sff', 'lua', 'fallback_depotkeys.json')
-if os.path.exists(fallback_db):
-    datas.append((fallback_db, 'sff/lua'))
 
 # Include all_games.txt for offline game name resolution in Cloud Saves
 all_games_txt = os.path.join(spec_root, 'all_games.txt')
@@ -86,11 +81,6 @@ if os.path.isdir(store_metadata_dir):
 webui_react_dir = os.path.join(spec_root, 'sff', 'webui_react')
 if os.path.exists(webui_react_dir):
     datas.append((webui_react_dir, 'sff/webui_react'))
-
-# Include legacy sff/webui/ folder as fallback
-webui_dir = os.path.join(spec_root, 'sff', 'webui')
-if os.path.exists(webui_dir):
-    datas.append((webui_dir, 'sff/webui'))
 
 # Include c/ folder (MIDI player library, soundfont, and MIDI files)
 c_dir = os.path.join(spec_root, 'c')

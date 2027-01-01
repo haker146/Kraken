@@ -1,37 +1,181 @@
-.dl-bar {
+.dl-host {
   position: absolute;
   left: calc(var(--sidebar-w) + 16px);
   right: 16px;
   bottom: 14px;
   z-index: 40;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(10, 14, 26, 0.92);
-  border: 1px solid rgba(167, 139, 250, 0.28);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  transition: left 180ms ease;
 }
 
-.dl-bar svg { color: #a78bfa; flex-shrink: 0; }
-.dl-bar-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.dl-bar-copy strong {
+.dl-host.is-mini {
+  left: calc(var(--sidebar-w-mini) + 16px);
+}
+
+.dl-drawer,
+.dl-bar {
+  pointer-events: auto;
+}
+
+.dl-drawer {
+  width: min(380px, 100%);
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-1);
+  border: 1px solid var(--c-border-hover);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.dl-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--c-border);
   font-size: 12px;
-  color: #f1f5f9;
+  color: var(--t-primary);
+}
+
+.dl-drawer-head button {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  color: var(--t-muted);
+}
+.dl-drawer-head button:hover {
+  background: var(--c-surface-2);
+  color: var(--t-primary);
+}
+
+.dl-drawer-body {
+  padding: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dl-drawer-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--t-muted);
+}
+
+.dl-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+}
+
+.dl-row.is-error {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: var(--c-red-dim);
+}
+
+.dl-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dl-row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dl-bar-copy span { font-size: 11px; color: #94a3b8; }
+
+.dl-row-sub {
+  font-size: 11px;
+  color: var(--t-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dl-row button {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  color: var(--t-muted);
+  flex-shrink: 0;
+}
+.dl-row button:hover {
+  background: var(--c-surface-3);
+  color: var(--t-primary);
+}
+
+.dl-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--c-surface-3);
+  overflow: hidden;
+  margin-top: 2px;
+}
+.dl-progress-fill {
+  height: 100%;
+  background: var(--c-accent);
+  border-radius: 99px;
+}
+
+.dl-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--c-border);
+  box-shadow: var(--shadow-md);
+}
+
+.dl-bar .dl-icon { color: var(--c-accent); flex-shrink: 0; }
+.dl-bar-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dl-bar-copy strong {
+  font-size: 12px;
+  color: var(--t-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dl-bar-copy span { font-size: 11px; color: var(--t-secondary); }
 .dl-bar button {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   display: grid;
   place-items: center;
-  background: rgba(255,255,255,0.06);
-  color: #e2e8f0;
+  background: var(--c-surface-2);
+  color: var(--t-primary);
+  border: 1px solid var(--c-border);
 }
-.dl-bar button:hover { background: rgba(167, 139, 250, 0.2); }
+.dl-bar button:hover {
+  background: var(--c-accent-dim);
+  border-color: var(--c-border-hover);
+  color: var(--c-accent);
+}

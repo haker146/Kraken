@@ -1,0 +1,18 @@
+{
+  "1174180": {
+    "protection": "Digital.ai (Arxan) + Rockstar Games Launcher",
+    "denuvo_removed": false,
+    "denuvo_removed_at": null,
+    "source": "manual",
+    "verified_at": "2026-10-28",
+    "notes": "RDR2 on PC never shipped Denuvo. Crack-watch sites copy a 2020 label."
+  },
+  "3768760": {
+    "protection": "Denuvo removed by developer",
+    "denuvo_removed": true,
+    "denuvo_removed_at": "2026-09-01",
+    "source": "publisher patch",
+    "verified_at": "2026-10-28",
+    "notes": "007 First Light — IO Interactive stripped Denuvo in a later Steam build."
+  }
+}

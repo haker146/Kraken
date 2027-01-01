@@ -9,7 +9,6 @@ function pushUrl(urls, url) {
 
 const LOW_RES_STEAM_ART = /capsule_sm_120|capsule_231x87|capsule_184x69|capsule_177x101/i;
 const HASHED_ART = /\/apps\/\d+\/[0-9a-f]{12,}\//i;
-const HASHED_FILE = /^(https?:\/\/[^/]+\/store_item_assets\/steam\/apps\/\d+\/[0-9a-f]{12,}\/)([^/?]+)(.*)$/i;
 const STEAM_HOSTS = [
   'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps',
   'https://cdn.cloudflare.steamstatic.com/steam/apps',
@@ -24,26 +23,6 @@ function addAsset(urls, id, file, hostLimit = 2) {
   }
 }
 
-function hashedSiblings(src, kind) {
-  const urls = [];
-  const match = String(src || '').match(HASHED_FILE);
-  if (!match) {
-    if (src) pushUrl(urls, src);
-    return urls;
-  }
-  const [, base, file, query] = match;
-  const names = kind === 'cover'
-    ? ['library_capsule.jpg', 'library_capsule_2x.jpg', 'hero_capsule.jpg', 'header.jpg', file]
-    : kind === 'hero'
-      ? ['library_hero.jpg', 'library_hero_2x.jpg', 'capsule_616x353.jpg', 'header.jpg', file]
-      : ['capsule_616x353.jpg', 'header.jpg', 'hero_capsule.jpg', file];
-  for (const name of names) {
-    pushUrl(urls, `${base}${name}${query || ''}`);
-    if (query) pushUrl(urls, `${base}${name}`);
-  }
-  return urls;
-}
-
 export function steamImageChain(appId, { src, kind = 'header' } = {}) {
   const id = String(appId || '').trim();
   const urls = [];
@@ -51,17 +30,17 @@ export function steamImageChain(appId, { src, kind = 'header' } = {}) {
   const hashed = Boolean(srcTrim && HASHED_ART.test(srcTrim));
   const srcIsLow = Boolean(srcTrim && LOW_RES_STEAM_ART.test(srcTrim));
 
-  if (hashed) {
-    for (const url of hashedSiblings(srcTrim, kind)) pushUrl(urls, url);
-    return urls;
+  // Hashed Steam folders are per-asset. Do not probe sibling filenames in the
+  // same hash directory — library_600x900.jpg is not next to header.jpg.
+  if (hashed || (srcTrim && !srcIsLow)) {
+    pushUrl(urls, srcTrim);
   }
-
-  if (srcTrim && !srcIsLow) pushUrl(urls, srcTrim);
   if (!id) {
     if (srcTrim) pushUrl(urls, srcTrim);
     return urls;
   }
   if (kind === 'cover') {
+    addAsset(urls, id, 'library_capsule.jpg');
     addAsset(urls, id, 'library_600x900.jpg');
     addAsset(urls, id, 'library_600x900_2x.jpg', 1);
     addAsset(urls, id, 'hero_capsule.jpg');
@@ -71,11 +50,13 @@ export function steamImageChain(appId, { src, kind = 'header' } = {}) {
     addAsset(urls, id, 'capsule_231x87.jpg');
   } else if (kind === 'hero') {
     addAsset(urls, id, 'library_hero.jpg');
-    addAsset(urls, id, 'library_hero_2x.jpg', 1);
-    addAsset(urls, id, 'page_bg_generated_v6b.jpg', 1);
-    addAsset(urls, id, 'capsule_616x353.jpg');
+    addAsset(urls, id, 'library_hero_2x.jpg');
+    addAsset(urls, id, 'page_bg_generated_v6b.jpg');
+    addAsset(urls, id, 'page_bg_generated.jpg', 1);
+    addAsset(urls, id, 'hero_capsule.jpg');
     addAsset(urls, id, 'header.jpg');
-    addAsset(urls, id, 'library_600x900.jpg', 1);
+    addAsset(urls, id, 'capsule_616x353.jpg');
+    addAsset(urls, id, 'library_600x900.jpg');
   } else if (kind === 'wide') {
     addAsset(urls, id, 'capsule_616x353.jpg');
     addAsset(urls, id, 'header.jpg');
@@ -85,8 +66,9 @@ export function steamImageChain(appId, { src, kind = 'header' } = {}) {
     addAsset(urls, id, 'capsule_231x87.jpg');
   } else if (kind === 'logo') {
     addAsset(urls, id, 'logo.png');
-    addAsset(urls, id, 'logo_2x.png', 1);
-    addAsset(urls, id, 'library_logo.png', 1);
+    addAsset(urls, id, 'logo_2x.png');
+    addAsset(urls, id, 'library_logo.png');
+    addAsset(urls, id, 'library_logo_2x.png', 1);
   } else {
     addAsset(urls, id, 'capsule_231x87.jpg');
     addAsset(urls, id, 'header.jpg');
@@ -103,6 +85,7 @@ export default function SteamImage({
   src,
   kind = 'header',
   onReady,
+  loading = 'lazy',
   ...rest
 }) {
   const chain = useMemo(
@@ -133,12 +116,17 @@ export default function SteamImage({
           alt={alt}
           draggable={false}
           decoding="async"
+          loading={loading}
+          referrerPolicy="no-referrer"
           onLoad={(e) => {
             const img = e.currentTarget;
             if (img.naturalWidth < 32 || img.naturalHeight < 32) {
               setLoaded(false);
-              if (idx + 1 < chain.length) setIdx(idx + 1);
-              else setDead(true);
+              setIdx((i) => {
+                if (i + 1 < chain.length) return i + 1;
+                setDead(true);
+                return i;
+              });
               return;
             }
             setLoaded(true);
@@ -146,8 +134,11 @@ export default function SteamImage({
           }}
           onError={() => {
             setLoaded(false);
-            if (idx + 1 < chain.length) setIdx(idx + 1);
-            else setDead(true);
+            setIdx((i) => {
+              if (i + 1 < chain.length) return i + 1;
+              setDead(true);
+              return i;
+            });
           }}
         />
       ) : null}
@@ -155,10 +146,10 @@ export default function SteamImage({
   );
 }
 
-export function SteamLogo({ appId, name = '', className = '', titleClassName = '' }) {
+export function SteamLogo({ appId, name = '', src = '', className = '', titleClassName = '' }) {
   const chain = useMemo(
-    () => steamImageChain(appId, { kind: 'logo' }),
-    [appId],
+    () => steamImageChain(appId, { src, kind: 'logo' }),
+    [appId, src],
   );
   const [idx, setIdx] = useState(0);
   const [dead, setDead] = useState(false);
@@ -166,7 +157,7 @@ export function SteamLogo({ appId, name = '', className = '', titleClassName = '
   useEffect(() => {
     setIdx(0);
     setDead(false);
-  }, [appId]);
+  }, [appId, src]);
 
   if (dead || !chain[idx]) {
     return name ? <h1 className={titleClassName || className}>{name}</h1> : null;
@@ -174,12 +165,13 @@ export function SteamLogo({ appId, name = '', className = '', titleClassName = '
 
   return (
     <img
-      key={`${appId}-${idx}`}
+      key={`${appId}-${idx}-${chain[idx]}`}
       className={className}
       src={chain[idx]}
       alt={name}
       draggable={false}
       decoding="async"
+      referrerPolicy="no-referrer"
       onError={() => {
         if (idx + 1 < chain.length) setIdx(idx + 1);
         else setDead(true);
