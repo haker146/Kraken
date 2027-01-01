@@ -123,6 +123,22 @@ const DICT = {
     // Cloud Saves
     'cloud.emptyTitle': 'Google Drive nie jest połączony',
     'cloud.emptyDesc': 'Połącz konto, aby automatycznie synchronizować zapisy gier.',
+
+    // App Self-Update
+    'update.title': 'Dostępna nowa wersja Kraken',
+    'update.noNotes': 'Brak opisu zmian dla tej wersji.',
+    'update.silentHint': 'Instalacja przebiegnie w tle bez dodatkowego kreatora. Kraken zrestartuje się automatycznie.',
+    'update.manualHint': 'Automatyczna instalacja działa w zbudowanej wersji Windows (.exe). Możesz pobrać wydanie z GitHuba.',
+    'update.stageChecking': 'Sprawdzanie paczki aktualizacji…',
+    'update.stageDownloading': 'Pobieranie aktualizacji…',
+    'update.stageInstalling': 'Instalowanie i restartowanie Kraken…',
+    'update.stageRestarting': 'Kraken uruchomi się ponownie za chwilę…',
+    'update.skip': 'Pomiń tę wersję',
+    'update.later': 'Później',
+    'update.installNow': 'Zainstaluj teraz',
+    'update.installingBtn': 'Aktualizowanie…',
+    'update.openRelease': 'Otwórz wydanie',
+    'update.errorGeneric': 'Aktualizacja nie powiodła się.',
   },
   en: {
     // Sidebar
@@ -222,6 +238,22 @@ const DICT = {
     // Cloud Saves
     'cloud.emptyTitle': 'Google Drive is not connected',
     'cloud.emptyDesc': 'Connect your account to sync game saves automatically.',
+
+    // App Self-Update
+    'update.title': 'New Kraken Version Available',
+    'update.noNotes': 'No release notes provided for this version.',
+    'update.silentHint': 'The update installs silently in the background with no wizard. Kraken will restart automatically.',
+    'update.manualHint': 'Automatic in-app install is available in the packaged Windows build. Download the release from GitHub.',
+    'update.stageChecking': 'Checking update package…',
+    'update.stageDownloading': 'Downloading update…',
+    'update.stageInstalling': 'Installing and restarting Kraken…',
+    'update.stageRestarting': 'Kraken will relaunch in a moment…',
+    'update.skip': 'Skip this version',
+    'update.later': 'Later',
+    'update.installNow': 'Install now',
+    'update.installingBtn': 'Updating…',
+    'update.openRelease': 'Open release',
+    'update.errorGeneric': 'Update failed.',
   },
 };
 

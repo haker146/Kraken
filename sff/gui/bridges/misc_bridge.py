@@ -1680,25 +1680,8 @@ def _bridge_get_app_version(bridge):
 def _bridge_app_update_check(bridge, _arg=""):
     """Return the current GitHub update status for the Settings button."""
     try:
-        from sff.core.strings import VERSION
         from sff.updater import Updater
-        is_newer, release = Updater.update_available()
-        if release is None:
-            return json.dumps({
-                "ok": False,
-                "update_available": False,
-                "current": VERSION,
-                "latest": "",
-                "message": "Could not fetch the latest release.",
-            })
-        latest = (release.get("tag_name") or "").strip()
-        return json.dumps({
-            "ok": True,
-            "update_available": bool(is_newer),
-            "current": VERSION,
-            "latest": latest,
-            "release_url": release.get("html_url") or "",
-        })
+        return json.dumps(Updater.get_update_info())
     except Exception as exc:
         logger.warning("app_update_check failed: %s", exc)
         return json.dumps({
@@ -1708,6 +1691,146 @@ def _bridge_app_update_check(bridge, _arg=""):
             "latest": "",
             "message": str(exc),
         })
+
+def _bridge_check_app_update_async(bridge, force="0"):
+    """Background GitHub release check. Emits task_finished(task='app_update_check')."""
+    is_force = str(force or "").strip().lower() in ("1", "true", "force", "yes")
+
+    def _do():
+        from sff.core.storage.settings import get_setting
+        from sff.core.structs import Settings
+        from sff.updater import Updater
+
+        if not is_force:
+            auto = get_setting(Settings.AUTO_UPDATE_CHECK)
+            if auto is False or (isinstance(auto, str) and auto.lower() == "false"):
+                return {
+                    "task": "app_update_check",
+                    "ok": True,
+                    "skipped": True,
+                    "reason": "disabled",
+                    "update_available": False,
+                }
+
+        info = Updater.get_update_info()
+        info["task"] = "app_update_check"
+        info["force"] = is_force
+        info["skipped"] = False
+
+        if not is_force and info.get("update_available"):
+            last_skipped = str(get_setting(Settings.LAST_SKIPPED_VERSION) or "").strip()
+            if last_skipped and last_skipped == str(info.get("latest") or "").strip():
+                info["skipped"] = True
+                info["reason"] = "skipped_version"
+        return info
+
+    def _on_done(payload):
+        if isinstance(payload, dict):
+            bridge.task_finished.emit(json.dumps(payload))
+
+    def _on_err(err):
+        logger.debug("check_app_update_async error: %s", err)
+        bridge.task_finished.emit(json.dumps({
+            "task": "app_update_check",
+            "ok": False,
+            "update_available": False,
+            "message": str(err),
+        }))
+
+    bridge._run_async(_do, on_done=_on_done, on_error=_on_err)
+
+def _bridge_skip_app_update_version(bridge, version=""):
+    """Persist skipped release tag so startup prompt won't nag for that version."""
+    try:
+        from sff.core.storage.settings import set_setting
+        from sff.core.structs import Settings
+        set_setting(Settings.LAST_SKIPPED_VERSION, str(version or "").strip())
+        return json.dumps({"ok": True})
+    except Exception as exc:
+        logger.warning("skip_app_update_version failed: %s", exc)
+        return json.dumps({"ok": False, "message": str(exc)})
+
+def _bridge_install_app_update(bridge, _arg=""):
+    """Download latest Windows release package and apply it silently without wizards."""
+    if getattr(bridge, "_app_update_running", False):
+        return
+    bridge._app_update_running = True
+
+    def _emit_progress(stage, percent, message, downloaded=0, total=0):
+        try:
+            bridge.task_progress.emit(json.dumps({
+                "task": "app_update_install",
+                "stage": stage,
+                "percent": percent,
+                "downloaded": int(downloaded or 0),
+                "total": int(total or 0),
+                "message": message,
+            }))
+        except Exception:
+            pass
+
+    def _do():
+        from sff.updater import (
+            Updater,
+            download_update_package,
+            launch_silent_update,
+            schedule_app_exit,
+        )
+
+        _emit_progress("checking", 2, "Checking latest release...")
+        info = Updater.get_update_info()
+        if not info.get("ok") or not info.get("update_available"):
+            raise RuntimeError(info.get("message") or "No newer update is available.")
+        download_url = info.get("download_url") or ""
+        asset_name = info.get("asset_name") or ""
+        asset_size = int(info.get("asset_size") or 0)
+        if not download_url or not asset_name:
+            raise RuntimeError("No compatible Windows release asset found.")
+        if sys.platform != "win32" or not getattr(sys, "frozen", False):
+            raise RuntimeError("Automatic install is available in the packaged Windows build.")
+
+        def _on_dl(downloaded, total, pct):
+            _emit_progress(
+                "downloading",
+                pct if pct >= 0 else 50,
+                f"Downloading {asset_name}...",
+                downloaded=downloaded,
+                total=total,
+            )
+
+        pkg_path = download_update_package(
+            download_url,
+            asset_name,
+            expected_size=asset_size,
+            progress_cb=_on_dl,
+        )
+        _emit_progress("installing", 100, "Applying update and restarting Kraken...")
+        launch_silent_update(pkg_path)
+        schedule_app_exit(delay_ms=450)
+        return {
+            "task": "app_update_install",
+            "success": True,
+            "stage": "restarting",
+            "version": info.get("latest") or "",
+            "asset_name": asset_name,
+        }
+
+    def _on_done(payload):
+        bridge._app_update_running = False
+        if isinstance(payload, dict):
+            bridge.task_finished.emit(json.dumps(payload))
+
+    def _on_err(err):
+        bridge._app_update_running = False
+        logger.warning("install_app_update failed: %s", err)
+        bridge.task_finished.emit(json.dumps({
+            "task": "app_update_install",
+            "success": False,
+            "stage": "error",
+            "message": str(err),
+        }))
+
+    bridge._run_async(_do, on_done=_on_done, on_error=_on_err)
 
 def _bridge_get_disk_usage(bridge, path):
     """Return disk usage JSON {total, used, free} for the given path.

@@ -15,6 +15,7 @@ import DownloadBar from './components/DownloadBar';
 import ProviderKeyDialog from './components/ProviderKeyDialog';
 import TutorialOverlay from './components/TutorialOverlay';
 import SaveRestoreModal, { useSaveRestoreOffers } from './components/SaveRestoreModal';
+import AppUpdateModal from './components/AppUpdateModal';
 import './App.css';
 
 const Home = lazy(() => import('./pages/Home'));
@@ -187,6 +188,7 @@ export default function App() {
   const setUiTheme = useAppStore(s => s.setUiTheme);
   const [lumaModalOpen, setLumaModalOpen] = React.useState(false);
   const [devConsoleOpen, setDevConsoleOpen] = React.useState(false);
+  const [appUpdate, setAppUpdate] = React.useState(null);
   const saveRestore = useSaveRestoreOffers();
   const saveRestoreRefreshRef = React.useRef(saveRestore.refresh);
   React.useEffect(() => {
@@ -306,6 +308,9 @@ export default function App() {
             steam_updated: !!evt.steam_updated,
           });
         }
+        if (evt.task === 'app_update_check' && evt.ok && evt.update_available && !evt.skipped) {
+          setAppUpdate(evt);
+        }
         if (evt.task === 'auto_lc_setup' && evt.success) {
           bridge.call('lumacore_check_update', 'force').then((res) => {
             if (!res) return;
@@ -372,6 +377,13 @@ export default function App() {
           } catch { /* ignore */ }
         }).catch(() => {});
       }, 1800);
+
+      setTimeout(() => {
+        if (!sessionStorage.getItem('kraken_app_update_checked')) {
+          sessionStorage.setItem('kraken_app_update_checked', '1');
+          bridge.call('check_app_update_async', '').catch(() => {});
+        }
+      }, 2600);
     });
 
     const interval = setInterval(fetchStatus, 15000);
@@ -444,6 +456,10 @@ export default function App() {
         onRestore={saveRestore.restore}
         onSkip={saveRestore.skip}
         onClose={saveRestore.close}
+      />
+      <AppUpdateModal
+        update={appUpdate}
+        onClose={() => setAppUpdate(null)}
       />
     </div>
   );

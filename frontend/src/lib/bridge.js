@@ -45,6 +45,7 @@ const SYNC_SLOTS = new Set([
   'steam_updates_set_state',
   'lumacore_check_update',
   'app_update_check',
+  'skip_app_update_version',
   'get_game_auto_update',
   'set_game_auto_update',
   'get_game_unlock_mode',

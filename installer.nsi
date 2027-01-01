@@ -29,6 +29,14 @@ BrandingText "${APPNAME} ${VERSION}"
 !include "x64.nsh"
 !include "Sections.nsh"
 !include "LogicLib.nsh"
+!include "WinMessages.nsh"
+
+!ifndef BST_UNCHECKED
+  !define BST_UNCHECKED 0
+!endif
+!ifndef BST_CHECKED
+  !define BST_CHECKED 1
+!endif
 
 !define MUI_ABORTWARNING
 !define MUI_ICON    "kraken.ico"
@@ -54,7 +62,8 @@ BrandingText "${APPNAME} ${VERSION}"
 
 ; Installer pages
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_PAGE_CUSTOMFUNCTION_SHOW KrakenHeaderColors
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DirectoryPageShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW KrakenHeaderColors
 !insertmacro MUI_PAGE_COMPONENTS
@@ -70,6 +79,135 @@ BrandingText "${APPNAME} ${VERSION}"
 
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Polish"
+
+; Localized strings for Windows Defender exclusion option
+LangString DEFENDER_EXCL_LABEL ${LANG_ENGLISH} "Add this folder to Windows Defender scan exclusions"
+LangString DEFENDER_EXCL_LABEL ${LANG_POLISH}  "Dodaj ten folder do wykluczeń skanowania (Windows Defender)"
+LangString DEFENDER_EXCL_ADDING ${LANG_ENGLISH} "Adding installation folder to Windows Defender exclusions (may request administrator approval)..."
+LangString DEFENDER_EXCL_ADDING ${LANG_POLISH}  "Dodawanie folderu instalacyjnego do wykluczeń Windows Defender (może wymagać zgody administratora)..."
+LangString DEFENDER_EXCL_FAILED ${LANG_ENGLISH} "Windows Defender exclusion was cancelled or could not be added. Continuing installation."
+LangString DEFENDER_EXCL_FAILED ${LANG_POLISH}  "Wykluczenie Windows Defender zostało anulowane lub nie mogło zostać dodane. Kontynuowanie instalacji."
+LangString DEFENDER_EXCL_REMOVE_PROMPT ${LANG_ENGLISH} "Remove Windows Defender scan exclusion for the Kraken folder?"
+LangString DEFENDER_EXCL_REMOVE_PROMPT ${LANG_POLISH}  "Usunąć wykluczenie skanowania Windows Defender dla folderu Kraken?"
+
+; State for the Directory page exclusion checkbox
+Var hDefenderChk
+Var AddDefenderExclusion
+Var DefenderExclusionAdded
+
+; Escapes single quotes for a PowerShell single-quoted literal (' -> '')
+!macro DEF_ESCAPE_PS_SINGLE_QUOTE UN
+Function ${UN}EscapePsSingleQuote
+    Exch $0 ; input string
+    Push $1 ; output string
+    Push $2 ; current index
+    Push $3 ; current char
+    Push $4 ; input length
+
+    StrCpy $1 ""
+    StrLen $4 $0
+    StrCpy $2 0
+
+    ${While} $2 < $4
+        StrCpy $3 $0 1 $2
+        ${If} $3 == "'"
+            StrCpy $1 "$1''"
+        ${Else}
+            StrCpy $1 "$1$3"
+        ${EndIf}
+        IntOp $2 $2 + 1
+    ${EndWhile}
+
+    Pop $4
+    Pop $3
+    Pop $2
+    StrCpy $0 $1
+    Pop $1
+    Exch $0
+FunctionEnd
+!macroend
+!insertmacro DEF_ESCAPE_PS_SINGLE_QUOTE ""
+!insertmacro DEF_ESCAPE_PS_SINGLE_QUOTE "un."
+
+; Directory page: add opt-in checkbox below the Destination Folder groupbox
+Function DirectoryPageShow
+    Call KrakenHeaderColors
+
+    StrCpy $0 $mui.DirectoryPage
+    ${If} $0 == 0
+        Return
+    ${EndIf}
+
+    ; Avoid creating a duplicate checkbox if the page HWND is reused
+    ${If} $hDefenderChk != 0
+        System::Call 'user32::IsWindow(p $hDefenderChk) i.r1'
+        ${If} $1 != 0
+            SendMessage $hDefenderChk ${BM_SETCHECK} $AddDefenderExclusion 0
+            Return
+        ${EndIf}
+    ${EndIf}
+
+    ; Measure Destination Folder groupbox (1020) and Space Required label (1023)
+    ; in inner-dialog client pixels so placement adapts cleanly to DPI and language.
+    GetDlgItem $1 $0 1020
+    ${If} $1 == 0
+        Return
+    ${EndIf}
+
+    System::Call '*(i, i, i, i)p.r2'
+    System::Call 'user32::GetWindowRect(p $1, p $2)'
+    System::Call 'user32::MapWindowPoints(p 0, p $0, p $2, i 2)'
+    System::Call '*$2(i.r3, i, i.r5, i.r6)' ; $3=left, $5=right, $6=bottom
+
+    IntOp $4 $6 + 6       ; y = groupbox bottom + 6px
+    IntOp $7 $5 - $3      ; width = groupbox width
+    StrCpy $9 24          ; default height = 24px
+
+    GetDlgItem $1 $0 1023
+    ${If} $1 != 0
+        System::Call 'user32::GetWindowRect(p $1, p $2)'
+        System::Call 'user32::MapWindowPoints(p 0, p $0, p $2, i 2)'
+        System::Call '*$2(i, i.r8, i, i)' ; $8=top of Space Required label
+        IntOp $9 $8 - $4
+        IntOp $9 $9 - 4   ; leave 4px gap above Space Required
+        ${If} $9 > 34
+            StrCpy $9 34
+        ${ElseIf} $9 < 20
+            StrCpy $9 20
+        ${EndIf}
+    ${EndIf}
+
+    System::Free $2
+
+    ; WS_CHILD (0x40000000) | WS_VISIBLE (0x10000000) | WS_TABSTOP (0x00010000)
+    ; | BS_MULTILINE (0x00002000) | BS_AUTOCHECKBOX (0x00000003) = 0x50012003
+    System::Call 'user32::CreateWindowExW(i 0, w "BUTTON", w "$(DEFENDER_EXCL_LABEL)", i 0x50012003, i $3, i $4, i $7, i $9, p $0, p 0, p 0, p 0) p.s'
+    Pop $hDefenderChk
+
+    ${If} $hDefenderChk != 0
+        ; Match dialog font from Space Required (1023), falling back to groupbox (1020)
+        GetDlgItem $1 $0 1023
+        ${If} $1 == 0
+            GetDlgItem $1 $0 1020
+        ${EndIf}
+        ${If} $1 != 0
+            SendMessage $1 ${WM_GETFONT} 0 0 $1
+            ${If} $1 != 0
+                SendMessage $hDefenderChk ${WM_SETFONT} $1 1
+            ${EndIf}
+        ${EndIf}
+        SendMessage $hDefenderChk ${BM_SETCHECK} $AddDefenderExclusion 0
+    ${EndIf}
+FunctionEnd
+
+Function DirectoryPageLeave
+    ${If} $hDefenderChk != 0
+        System::Call 'user32::IsWindow(p $hDefenderChk) i.r1'
+        ${If} $1 != 0
+            SendMessage $hDefenderChk ${BM_GETCHECK} 0 0 $AddDefenderExclusion
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
 
 ; Deep Obsidian header styling (NSIS SetCtlColors uses BGR: #0D1118=0x18110D, #F1F5F9=0xF9F5F1, #94A3B8=0xB8A394)
 Function KrakenHeaderColors
@@ -110,6 +248,9 @@ Function .onInit
         MessageBox MB_OK|MB_ICONSTOP "This installer requires a 64-bit version of Windows."
         Abort
     ${EndUnless}
+    StrCpy $hDefenderChk 0
+    StrCpy $AddDefenderExclusion ${BST_UNCHECKED}
+    StrCpy $DefenderExclusionAdded 0
 FunctionEnd
 
 ; ============================================================
@@ -119,6 +260,28 @@ Section "Kraken (required)" SEC_MAIN
     SectionIn RO
 
     SetOutPath "$INSTDIR"
+
+    ; During silent in-place self-updates (/S), make sure the app process is closed before overwriting files
+    ${If} ${Silent}
+        nsExec::ExecToLog 'taskkill /F /IM "${EXENAME}" /T'
+        Pop $0
+    ${EndIf}
+
+    ; Add Windows Defender exclusion before extracting files if user opted in
+    ${If} $AddDefenderExclusion == ${BST_CHECKED}
+        DetailPrint "$(DEFENDER_EXCL_ADDING)"
+        Push $INSTDIR
+        Call EscapePsSingleQuote
+        Pop $1
+        ClearErrors
+        ExecShellWait "runas" "powershell.exe" "-NoProfile -Command $\"Add-MpPreference -ExclusionPath '$1'$\""
+        ${If} ${Errors}
+            DetailPrint "$(DEFENDER_EXCL_FAILED)"
+        ${Else}
+            StrCpy $DefenderExclusionAdded 1
+        ${EndIf}
+    ${EndIf}
+
     File /r "dist\Kraken_GUI\*"
 
     ; Bundle the icon at root so shortcuts and ARP show it
@@ -144,6 +307,9 @@ Section "Kraken (required)" SEC_MAIN
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "NoRepair"             1
     WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}" "EstimatedSize"        $0
     WriteRegStr   HKCU "Software\${COMPANY}\${APPNAME}" "InstallDir" "$INSTDIR"
+    ${If} $DefenderExclusionAdded == 1
+        WriteRegStr HKCU "Software\${COMPANY}\${APPNAME}" "DefenderExclusionPath" "$INSTDIR"
+    ${EndIf}
 SectionEnd
 
 ; ============================================================
@@ -285,6 +451,20 @@ skip_clean:
     Pop $0
 FunctionEnd
 
+Function un.PromptRemoveDefenderExclusion
+    Exch $0 ; excluded folder path
+    Push $1
+    MessageBox MB_YESNO "$(DEFENDER_EXCL_REMOVE_PROMPT)$\n($0)" IDNO skip_excl_clean
+    Push $0
+    Call un.EscapePsSingleQuote
+    Pop $1
+    ClearErrors
+    ExecShellWait "runas" "powershell.exe" "-NoProfile -Command $\"Remove-MpPreference -ExclusionPath '$1'$\""
+skip_excl_clean:
+    Pop $1
+    Pop $0
+FunctionEnd
+
 ; ============================================================
 ; Uninstaller
 ; ============================================================
@@ -304,8 +484,15 @@ Section "Uninstall"
 
     ; Remove registry keys (64-bit registry hive)
     SetRegView 64
+    ReadRegStr $R0 HKCU "Software\${COMPANY}\${APPNAME}" "DefenderExclusionPath"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
     DeleteRegKey HKCU "Software\${COMPANY}\${APPNAME}"
+
+    ; Offer to remove the Windows Defender exclusion if the installer added one
+    ${If} $R0 != ""
+        Push $R0
+        Call un.PromptRemoveDefenderExclusion
+    ${EndIf}
 
     ; Prompt to clean LumaCore DLLs from Steam folder
     ReadRegStr $0 HKLM "SOFTWARE\WOW6432Node\Valve\Steam" "InstallPath"

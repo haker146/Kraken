@@ -569,53 +569,76 @@ def main():
 
         QTimer.singleShot(6000, _kick_dotnet_install)
 
-    # A9: startup self-update popup. Defer 2s so the window paints first.
-    # The whole body is wrapped so a GitHub failure or dialog construction
-    # error never crashes the GUI (preservation requirement 3.20).
+    # Startup self-update popup (Classic UI fallback only; the modern WebUI
+    # checks asynchronously in App.jsx and renders AppUpdateModal with live
+    # silent-install progress).
     from PyQt6.QtCore import QTimer
 
     def _maybe_self_update():
         try:
+            if getattr(window, "_web_ui_loaded", False):
+                return
             auto = get_setting(Settings.AUTO_UPDATE_CHECK)
-            # Default ON: only the explicit False / "False" disables it.
             if auto is False or (isinstance(auto, str) and auto.lower() == "false"):
                 return
-            from sff.updater import Updater, fetch_release_notes
-            try:
-                is_newer, release = Updater.update_available()
-            except Exception:
-                return
-            if not is_newer or not release:
-                return
-            new_version = (release.get("tag_name") or "").strip()
-            if not new_version:
-                return
-            skipped = get_setting(Settings.LAST_SKIPPED_VERSION) or ""
-            if skipped == new_version:
-                return
-            notes = fetch_release_notes(new_version)
-            from sff.gui.dialogs.self_update_dialog import SelfUpdateDialog
-            dlg = SelfUpdateDialog(window, new_version, notes)
+            import threading
 
-            def _do_download():
-                # Reuse the manual update flow from the Settings button.
+            def _check_bg():
                 try:
-                    ui.check_updates(ui.os_type)
+                    from sff.updater import Updater
+                    info = Updater.get_update_info()
+                    if not info.get("ok") or not info.get("update_available"):
+                        return
+                    new_version = (info.get("latest") or "").strip()
+                    if not new_version:
+                        return
+                    skipped = get_setting(Settings.LAST_SKIPPED_VERSION) or ""
+                    if skipped == new_version:
+                        return
+                    notes = info.get("notes") or ""
+
+                    def _show():
+                        try:
+                            from sff.gui.dialogs.self_update_dialog import SelfUpdateDialog
+                            dlg = SelfUpdateDialog(window, new_version, notes)
+
+                            def _do_download():
+                                def _install_bg():
+                                    try:
+                                        from sff.updater import (
+                                            download_update_package,
+                                            launch_silent_update,
+                                            schedule_app_exit,
+                                        )
+                                        pkg = download_update_package(
+                                            info["download_url"],
+                                            info["asset_name"],
+                                            expected_size=int(info.get("asset_size") or 0),
+                                        )
+                                        launch_silent_update(pkg)
+                                        schedule_app_exit(delay_ms=350)
+                                    except Exception:
+                                        logger.exception("Classic self-update failed")
+                                threading.Thread(target=_install_bg, name="classic-updater", daemon=True).start()
+
+                            def _do_skip():
+                                try:
+                                    set_setting(Settings.LAST_SKIPPED_VERSION, new_version)
+                                except Exception:
+                                    pass
+
+                            dlg.download_now.connect(_do_download)
+                            dlg.skip_this_version.connect(_do_skip)
+                            dlg.show()
+                            window._self_update_dialog = dlg
+                        except Exception:
+                            pass
+
+                    QTimer.singleShot(0, _show)
                 except Exception:
                     pass
 
-            def _do_skip():
-                try:
-                    set_setting(Settings.LAST_SKIPPED_VERSION, new_version)
-                except Exception:
-                    pass
-
-            dlg.download_now.connect(_do_download)
-            dlg.skip_this_version.connect(_do_skip)
-            # remind_later just dismisses; nothing to wire.
-            dlg.show()
-            # Hold a reference so Qt does not garbage-collect the dialog.
-            window._self_update_dialog = dlg
+            threading.Thread(target=_check_bg, name="classic-update-check", daemon=True).start()
         except Exception:
             pass
 
