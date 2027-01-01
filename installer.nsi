@@ -19,6 +19,7 @@ InstallDir "$LOCALAPPDATA\${APPNAME}"
 InstallDirRegKey HKCU "Software\${COMPANY}\${APPNAME}" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+SetCompressorDictSize 64
 BrandingText "${APPNAME} ${VERSION}"
 
 ; ============================================================
@@ -33,6 +34,16 @@ BrandingText "${APPNAME} ${VERSION}"
 !define MUI_ICON    "kraken.ico"
 !define MUI_UNICON  "kraken.ico"
 
+; Deep Obsidian branded wizard bitmaps
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP         "installer_header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP       "installer_header.bmp"
+!define MUI_HEADERIMAGE_BITMAP_NOSTRETCH
+!define MUI_WELCOMEFINISHPAGE_BITMAP   "installer_sidebar.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "installer_sidebar.bmp"
+!define MUI_HEADER_TRANSPARENT_TEXT
+
 !define MUI_WELCOMEPAGE_TITLE     "Install ${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT      "This will install ${APPNAME} ${VERSION} on your computer.$\r$\n$\r$\nClick Next to continue."
 
@@ -43,17 +54,53 @@ BrandingText "${APPNAME} ${VERSION}"
 
 ; Installer pages
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW KrakenHeaderColors
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW KrakenHeaderColors
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW KrakenHeaderColors
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller pages
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.KrakenHeaderColors
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.KrakenHeaderColors
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Polish"
+
+; Deep Obsidian header styling (NSIS SetCtlColors uses BGR: #0D1118=0x18110D, #F1F5F9=0xF9F5F1, #94A3B8=0xB8A394)
+Function KrakenHeaderColors
+    GetDlgItem $0 $HWNDPARENT 1034
+    ${If} $0 != 0
+        SetCtlColors $0 0xF9F5F1 0x18110D
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1037
+    ${If} $0 != 0
+        SetCtlColors $0 0xF9F5F1 transparent
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1038
+    ${If} $0 != 0
+        SetCtlColors $0 0xB8A394 transparent
+    ${EndIf}
+FunctionEnd
+
+Function un.KrakenHeaderColors
+    GetDlgItem $0 $HWNDPARENT 1034
+    ${If} $0 != 0
+        SetCtlColors $0 0xF9F5F1 0x18110D
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1037
+    ${If} $0 != 0
+        SetCtlColors $0 0xF9F5F1 transparent
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1038
+    ${If} $0 != 0
+        SetCtlColors $0 0xB8A394 transparent
+    ${EndIf}
+FunctionEnd
 
 ; ============================================================
 ; .onInit — require 64-bit Windows

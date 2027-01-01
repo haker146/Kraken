@@ -381,17 +381,19 @@ export default function Store() {
   return (
     <div className="store-page">
       <div className="store-toolbar">
-        <nav className="store-cats">
-          {PRIMARY_TAGS.map((cat) => (
-            <button
-              key={cat.id || 'all'}
-              type="button"
-              className={`store-cat ${tag === cat.id && !searching ? 'is-on' : ''}`}
-              onClick={() => pickTag(cat.id)}
-            >
-              {cat.label}
-            </button>
-          ))}
+        <div className="store-cats-row">
+          <nav className="store-cats">
+            {PRIMARY_TAGS.map((cat) => (
+              <button
+                key={cat.id || 'all'}
+                type="button"
+                className={`store-cat ${tag === cat.id && !searching ? 'is-on' : ''}`}
+                onClick={() => pickTag(cat.id)}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </nav>
           <div className="store-more-wrap" ref={moreRef}>
             <button
               type="button"
@@ -415,7 +417,7 @@ export default function Store() {
               </div>
             ) : null}
           </div>
-        </nav>
+        </div>
         <div className="store-search-wrap" ref={searchWrapRef}>
           <Search size={14} className="store-search-icon" />
           <input

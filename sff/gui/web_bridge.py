@@ -3171,34 +3171,6 @@ class WebBridge(QObject):
         from sff.gui.bridges.settings_bridge import _bridge_set_secret_setting
         return _bridge_set_secret_setting(self, key, value)
 
-    @pyqtSlot(result=str)
-    def list_gemini_models(self):
-        from sff.network.gemini_client import DEFAULT_MODELS, selected_model, DEFAULT_MODEL
-        return json.dumps({
-            "models": [dict(item) for item in DEFAULT_MODELS],
-            "selected": selected_model() or DEFAULT_MODEL,
-        })
-
-    @pyqtSlot(str, str)
-    def test_gemini_key(self, key="", model=""):
-        def _do():
-            from sff.network.gemini_client import test_key
-            return test_key(key, model)
-
-        def _on_done(data):
-            payload = data if isinstance(data, dict) else {"ok": False, "error": "failed"}
-            payload["task"] = "test_gemini_key"
-            self.task_finished.emit(json.dumps(payload))
-
-        def _on_error(message):
-            self.task_finished.emit(json.dumps({
-                "task": "test_gemini_key",
-                "ok": False,
-                "error": str(message or "failed"),
-            }))
-
-        self._run_async(_do, on_done=_on_done, on_error=_on_error)
-
     @pyqtSlot(str, result=bool)
     def remove_provider_key(self, label):
         from sff.gui.bridges.settings_bridge import _bridge_remove_provider_key

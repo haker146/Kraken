@@ -1,7 +1,7 @@
-"""Kraken Assistant: Polish prose from crack_status evidence.
+"""Kraken Assistant: Polish prose from local catalog / Steam / PCGW evidence.
 
-Gemini never invents build IDs or download URLs. Forum links come from the
-catalog (cs.rin.ru threads) or a search URL on that forum — not mega/gofile.
+Forum links come from the catalog (cs.rin.ru threads) or a search URL on that
+forum — never invented download URLs or build IDs.
 """
 
 from __future__ import annotations
@@ -9,9 +9,6 @@ from __future__ import annotations
 import logging
 import re
 from urllib.parse import quote_plus
-
-from sff.network.gemini_client import enabled as gemini_enabled
-from sff.network.gemini_client import generate_json
 
 logger = logging.getLogger(__name__)
 
@@ -377,85 +374,6 @@ def _link_prose(ev: dict, links: list[dict]) -> dict:
     }
 
 
-def _gemini_prose(ev: dict, query: str, links: list[dict], history=None) -> dict | None:
-    if not gemini_enabled():
-        return None
-    slim = {
-        "user_question": query,
-        "app_id": ev.get("app_id"),
-        "name": ev.get("name") or ev.get("game_name"),
-        "latest_buildid": ev.get("latest_buildid") or "",
-        "installed_buildid": ev.get("installed_buildid") or "",
-        "crack_buildid": ev.get("crack_buildid") or "",
-        "match_latest": ev.get("match_latest"),
-        "pack_build_explicit": ev.get("pack_build_explicit"),
-        "catalog_found": ev.get("catalog_found"),
-        "can_install": bool((ev.get("fix") or {}).get("href") or ev.get("can_install")),
-        "protection": ev.get("protection") or ev.get("drm"),
-        "denuvo_removed": ev.get("denuvo_removed"),
-        "steam_only": ev.get("steam_only"),
-        "needs_crack_file": ev.get("needs_crack_file"),
-        "lua": ev.get("lua"),
-        "lumacore_installed": ev.get("lumacore_installed"),
-        "fingerprint_denuvo": (ev.get("fingerprint") or {}).get("denuvo_present"),
-        "launchers": ev.get("launchers") or [],
-        "anti_tamper": ev.get("anti_tamper") or [],
-        "notes": str(ev.get("notes") or "")[:240],
-        "pack_filename": _pack_meta(ev)[0],
-        "pack_badges": _pack_meta(ev)[1],
-        "plan": ev.get("plan") or [],
-        "install_steps": _install_steps(ev),
-        "links": links,
-        "history": [
-            {"role": str(item.get("role") or ""), "text": str(item.get("text") or "")[:240]}
-            for item in (history or [])[-6:]
-            if isinstance(item, dict)
-        ],
-    }
-    allowed = " ".join(str(x.get("url") or "") for x in links)
-    prompt = (
-        "Jesteś Asystentem Krakena w czacie. Odpowiedz NA PYTANIE użytkownika, nie wklejaj szablonu.\n"
-        "Pisz po polsku TYLKO z JSON evidence. Trzymaj wątek z history.\n"
-        "Launcher Rockstar/Ubisoft/EA to NIE Denuvo — LumaCore nie zastępuje cracka launchera.\n"
-        "Pytanie o wersję cracka: podaj pack_filename i badges z katalogu. Nie wymyślaj grupy sceny ani numeru exe.\n"
-        "Nie wymyślaj mega/gofile/pixeldrain/reddit URL. Nie dodawaj linku spoza links. "
-        "Nie zgaduj numeru builda. Pack pasuje do latest tylko gdy match_latest i pack_build_explicit.\n"
-        "install wypełnij TYLKO gdy pytają jak zainstalować; inaczej pusty string.\n"
-        f"Evidence JSON:\n{slim}\n"
-        "Zwróć JSON: verdict, denuvo, latest_build, pack, install (kroki w Krakenie, 3-6 zdań)."
-    )
-    parsed = generate_json(
-        prompt,
-        schema_hint='{"verdict":"","denuvo":"","latest_build":"","pack":"","install":""}',
-    )
-    if not parsed:
-        return None
-    latest = str(slim.get("latest_buildid") or "")
-
-    def _clean(text):
-        out = str(text or "").strip()
-        for url in _HTTP_RE.findall(out):
-            if url.rstrip(").,") not in allowed:
-                out = out.replace(url, "")
-        invented = re.findall(r"\b(\d{6,})\b", out)
-        known = {latest, str(slim.get("crack_buildid") or ""), str(slim.get("installed_buildid") or "")}
-        if any(n not in known for n in invented) and not latest:
-            out = re.sub(r"\b\d{6,}\b", "(brak builda ze Steama)", out)
-        return out[:800]
-
-    if not str(parsed.get("verdict") or "").strip():
-        return None
-    return {
-        "verdict": _clean(parsed.get("verdict"))[:600],
-        "denuvo": _clean(parsed.get("denuvo"))[:400],
-        "latest_build": _clean(parsed.get("latest_build"))[:400],
-        "pack": _clean(parsed.get("pack"))[:400],
-        "install": _clean(parsed.get("install"))[:800],
-        "from_gemini": True,
-        "name": slim.get("name") or "",
-    }
-
-
 def ask(query: str, steam_path="", progress=None, last_app_id="", history=None) -> dict:
     def _note(msg):
         if callable(progress):
@@ -494,8 +412,8 @@ def ask(query: str, steam_path="", progress=None, last_app_id="", history=None) 
         _note("Odpowiedź z katalogu…")
         prose = _fallback_prose(evidence, intent)
     else:
-        _note("Gemini pisze odpowiedź z evidence…")
-        prose = _gemini_prose(evidence, query, links, history=history) or _fallback_prose(evidence, intent)
+        _note("Odpowiedź z katalogu…")
+        prose = _fallback_prose(evidence, intent)
     if intent == "install" and not prose.get("install"):
         prose["install"] = " ".join(_install_steps(evidence))
     sources = []
@@ -539,7 +457,7 @@ def ask(query: str, steam_path="", progress=None, last_app_id="", history=None) 
         "catalog_badges": _pack_meta(evidence)[1],
         "prose": prose,
         "sources": sources,
-        "from_gemini": bool(prose.get("from_gemini")),
+        "from_gemini": False,
         "intent": intent,
         "followup": bool(follow and last_app_id),
     }

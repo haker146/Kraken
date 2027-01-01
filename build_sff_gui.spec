@@ -215,12 +215,44 @@ a = Analysis(
         'pandas',
         'scipy',
         'PIL',
+        'pytest',
+        'hypothesis',
+        'unittest',
+        'IPython',
+        'PyQt6.QtQml',
+        'PyQt6.QtQuick',
+        'PyQt6.QtQuick3D',
+        'PyQt6.QtQuickWidgets',
+        'PyQt6.QtPdf',
+        'PyQt6.QtPdfWidgets',
+        'PyQt6.QtSql',
+        'PyQt6.QtTest',
+        'PyQt6.QtXml',
+        'PyQt6.QtSvg',
+        'PyQt6.QtDesigner',
+        'PyQt6.QtHelp',
+        'PyQt6.QtSensors',
+        'PyQt6.QtSerialPort',
+        'PyQt6.QtBluetooth',
+        'PyQt6.QtNfc',
+        'PyQt6.QtPositioning',
+        'PyQt6.QtRemoteObjects',
+        'PyQt6.QtTextToSpeech',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
     noarchive=False,
 )
+
+# Strip unused QtWebEngine locale packs (keep en-US and pl) to shrink installer
+a.datas = [
+    d for d in a.datas
+    if not (
+        'qtwebengine_locales' in d[0].replace('\\', '/').lower()
+        and not d[0].lower().endswith(('en-us.pak', 'pl.pak'))
+    )
+]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

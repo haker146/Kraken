@@ -2,28 +2,29 @@
  * language: JavaScript, file: useSteamDetails.js, runtime: Browser/QWebEngine
  * Fetches game details (description, screenshots, genres, trailers, etc.)
  * via the Python bridge's get_store_game_details slot.
- *
- * The slot is async — it fires task_finished with task="game_details".
- * A partial payload (task="game_details", partial=true) with just the name
- * and header image arrives first, then the full payload follows.
  */
 import { useState, useEffect, useRef } from 'react';
 import { bridge } from '../lib/bridge';
 
-const CACHE     = new Map();
+const CACHE = new Map();
 const CACHE_TTL = 30 * 60 * 1000; // 30 min
 
 export function useSteamDetails(appId) {
   const key = String(appId ?? '');
-  const [data,    setData]    = useState(() => CACHE.get(key)?.data ?? null);
+  const [data, setData] = useState(() => CACHE.get(key)?.data ?? null);
   const [loading, setLoading] = useState(() => Boolean(appId) && !CACHE.get(key)?.data);
-  const [error,   setError]   = useState(null);
+  const [error, setError] = useState(null);
   const pendingRef = useRef(null);
+  const dataRef = useRef(data);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   useEffect(() => {
     if (!appId) {
       setLoading(false);
-      return;
+      return undefined;
     }
 
     // Cache hit — serve immediately
@@ -31,24 +32,24 @@ export function useSteamDetails(appId) {
     if (cached && Date.now() - cached.ts < CACHE_TTL) {
       setData(cached.data);
       setLoading(false);
-      return;
+      return undefined;
     }
 
+    setData(null);
     setLoading(true);
     setError(null);
     let cancelled = false;
     pendingRef.current = key;
 
-    // Dev/Electron: use HTTP fetch mode
-    const isDev      = import.meta.env.DEV;
+    const isDev = import.meta.env.DEV;
     const isElectron = typeof window !== 'undefined' && typeof window.KrakenAPI !== 'undefined';
 
     if (isDev || isElectron) {
-      bridge.call('get_store_game_details', String(appId))
+      bridge.call('get_store_game_details', key)
         .then(resStr => {
           if (cancelled || pendingRef.current !== key) return;
           const json = typeof resStr === 'string' ? JSON.parse(resStr) : resStr;
-          const detail = json?.[String(appId)]?.data ?? json ?? null;
+          const detail = json?.[key]?.data ?? json ?? null;
           CACHE.set(key, { data: detail, ts: Date.now() });
           setData(detail);
         })
@@ -57,18 +58,15 @@ export function useSteamDetails(appId) {
       return () => { cancelled = true; };
     }
 
-    // QWebEngine production mode:
-    // 1. Call the async slot (fire-and-forget).
-    // 2. Listen on task_finished for task="game_details" + matching app_id.
     const handler = (raw) => {
       try {
         const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (payload.task !== 'game_details') return;
-        if (String(payload.app_id) !== String(appId)) return;
+        if (String(payload.app_id) !== key) return;
         if (cancelled || pendingRef.current !== key) return;
 
         if (payload.partial) {
-          if (!data) {
+          if (!dataRef.current) {
             setData({
               name: payload.name,
               header_image: payload.header_image,
@@ -104,28 +102,26 @@ export function useSteamDetails(appId) {
 
     bridge.on('task_finished', handler);
 
-    // Fire the async slot after bridge is ready
     bridge.ready.then(() => {
-      if (!cancelled) {
-        bridge.call('get_store_game_details', String(appId));
+      if (!cancelled && pendingRef.current === key) {
+        bridge.call('get_store_game_details', key);
       }
     });
 
-    // Timeout fallback
     const timer = setTimeout(() => {
       if (!cancelled) {
         bridge.off('task_finished', handler);
         setLoading(false);
-        if (!data) setError('Timeout fetching game details.');
+        if (!dataRef.current) setError('Timeout fetching game details.');
       }
-    }, 20000);
+    }, 15000);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
       bridge.off('task_finished', handler);
     };
-  }, [appId]);
+  }, [appId, key]);
 
   return { data, loading, error };
 }

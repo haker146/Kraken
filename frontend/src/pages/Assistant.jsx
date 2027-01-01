@@ -41,7 +41,7 @@ function AssistantBubble({ payload, onHub, onMakePlayable, playBusy }) {
         {payload.latest_buildid ? <code>Steam {payload.latest_buildid}</code> : null}
         {payload.catalog_filename ? <code>{payload.catalog_filename}</code> : null}
         {payload.pack_build_explicit && payload.crack_buildid ? <code>Pack {payload.crack_buildid}</code> : null}
-        {payload.from_gemini ? <span>Gemini z evidence</span> : <span>Katalog / cs.rin.ru</span>}
+        <span>Katalog / cs.rin.ru</span>
       </div>
       {sources.length > 0 && (
         <div className="assistant-sources">

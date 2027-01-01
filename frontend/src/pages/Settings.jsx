@@ -23,7 +23,6 @@ import {
   FolderOpen,
   ExternalLink,
   Trash2,
-  Sparkles,
 } from 'lucide-react';
 import { bridge } from '../lib/bridge';
 import { applyUiTheme, UI_THEMES, normalizeUiTheme, readStoredUiTheme } from '../lib/theme';
@@ -34,11 +33,10 @@ import {
   normalizeManifestSources,
 } from '../lib/manifestSources';
 import { useAppStore } from '../store/useAppStore';
-import KrakenSelect from '../components/KrakenSelect';
 import './Settings.css';
 
 const TABS = [
-  { id: 'keys', label: 'Klucze API', icon: Key, keywords: 'api key klucz gemini hubcap depotbox ryuu morrenus' },
+  { id: 'keys', label: 'Klucze API', icon: Key, keywords: 'api key klucz hubcap depotbox ryuu morrenus' },
   { id: 'sources', label: 'Manifesty', icon: Layers, keywords: 'manifest source zrodla kolejnosc order' },
   { id: 'paths', label: 'Ścieżki', icon: Folder, keywords: 'path folder steam cache sciezki' },
   { id: 'appearance', label: 'Wygląd', icon: Palette, keywords: 'theme motyw jezyk language pl en lite blur animacje sidebar wyglad' },
@@ -48,18 +46,6 @@ const TABS = [
 ];
 
 const TAB_STORAGE = 'kraken.settings.tab';
-
-const GEMINI_MODELS = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', hint: 'Zalecany — aktualny Flash' },
-  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', hint: 'Poprzedni Flash' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', hint: 'Tani, nowy' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', hint: 'Lekki' },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview)', hint: 'Preview' },
-  { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', hint: 'Mocniejszy preview' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', hint: 'Starszy — Google ogranicza nowe projekty' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', hint: 'Starszy, tani' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', hint: 'Starszy 2.5, najmocniejszy' },
-];
 
 function parseJson(raw, fallback) {
   if (!raw) return fallback;
@@ -95,7 +81,6 @@ export default function Settings() {
     morrenus_key: '',
     depotbox_key: '',
     ryuu_api_key: '',
-    gemini_api_key: '',
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -115,9 +100,6 @@ export default function Settings() {
   const [rinStatus, setRinStatus] = useState({ ok: false, msg: '', user_id: '', has_cookie: false });
   const [rinCookie, setRinCookie] = useState('');
   const [rinBusy, setRinBusy] = useState(false);
-  const [geminiModels, setGeminiModels] = useState(GEMINI_MODELS);
-  const [geminiTest, setGeminiTest] = useState('');
-  const [geminiBusy, setGeminiBusy] = useState(false);
 
   const selectTab = (id) => {
     setTab(id);
@@ -199,7 +181,7 @@ export default function Settings() {
           initialSnapshotRef.current.settings = parsed || {};
           initialSnapshotRef.current.sources = normalizedSources;
         }
-        const keys = ['morrenus_key', 'depotbox_key', 'ryuu_api_key', 'gemini_api_key'];
+        const keys = ['morrenus_key', 'depotbox_key', 'ryuu_api_key'];
         const sec = {};
         for (const k of keys) {
           try {
@@ -363,8 +345,6 @@ export default function Settings() {
     }
   };
 
-  const geminiOn = settings.gemini_enabled === true || settings.gemini_enabled === 'true';
-
   if (loading) {
     return (
       <div className="settings-page loading">
@@ -483,94 +463,6 @@ export default function Settings() {
                   value={secrets.ryuu_api_key}
                   onChange={e => handleSecretChange('ryuu_api_key', e.target.value)}
                 />
-              </div>
-
-              <div className="settings-field gemini-block">
-                <label><Sparkles size={12} /> Google AI Studio (Gemini)</label>
-                <p className="field-note">
-                  Tylko normalizacja etykiet DRM i triaż tytułów z r/CrackWatch.
-                  AI nie decyduje, czy jest crack, i nie odblokowuje Apply.
-                  Klucz: {' '}
-                  <button
-                    type="button"
-                    className="settings-inline-link"
-                    onClick={() => window.Bridge?.open_url?.('https://aistudio.google.com/app/apikey')}
-                  >
-                    aistudio.google.com/app/apikey
-                  </button>
-                </p>
-                <input
-                  type="password"
-                  value={secrets.gemini_api_key}
-                  onChange={e => handleSecretChange('gemini_api_key', e.target.value)}
-                  placeholder="AIza..."
-                />
-                <div className="settings-switch-row">
-                  <div className="settings-switch-copy">
-                    <strong>Używaj Gemini</strong>
-                    <span>Tylko przy konflikcie etykiet DRM albo niejednoznacznym tytule z CrackWatch.</span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`settings-switch ${geminiOn ? 'is-on' : 'is-off'}`}
-                    aria-pressed={geminiOn}
-                    onClick={() => handleChange('gemini_enabled', !geminiOn)}
-                  >
-                    <span className="settings-switch-knob" />
-                    <span className="settings-switch-state">{geminiOn ? 'ON' : 'OFF'}</span>
-                  </button>
-                </div>
-                <span className="field-subtitle">Model</span>
-                <KrakenSelect
-                  value={settings.gemini_model || 'gemini-3.8-flash'}
-                  options={geminiModels.length ? geminiModels : GEMINI_MODELS}
-                  onChange={(id) => handleChange('gemini_model', id)}
-                />
-                <div className="path-input-group" style={{ marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="btn-check-lc"
-                    disabled={geminiBusy}
-                    onClick={async () => {
-                      setGeminiBusy(true);
-                      setGeminiTest('');
-                      try {
-                        const res = await bridge.invokeAsync(
-                          'test_gemini_key',
-                          [secrets.gemini_api_key || '', settings.gemini_model || ''],
-                          'test_gemini_key',
-                          null,
-                          15000,
-                        );
-                        const err = String(res?.error || '');
-                        let label = 'Test nieudany.';
-                        if (res?.ok) label = `OK · ${res.model}`;
-                        else if (err === 'no_api_key') label = 'Wklej klucz API.';
-                        else if (err === 'invalid_key') label = 'Klucz odrzucony przez Google.';
-                        else if (err === 'timeout' || /timed out|Timeout/i.test(err)) {
-                          label = 'Google nie odpowiedział w czasie. Spróbuj ponownie.';
-                        } else if (err.startsWith('http_')) label = `Błąd Google (${err.slice(5)}).`;
-                        else if (err) label = err;
-                        setGeminiTest(label);
-                        if (Array.isArray(res?.models) && res.models.length) {
-                          setGeminiModels(res.models);
-                        }
-                      } catch (err) {
-                        const msg = String(err?.message || err);
-                        setGeminiTest(
-                          /timed out|Timeout/i.test(msg)
-                            ? 'Google nie odpowiedział w czasie. Spróbuj ponownie.'
-                            : msg,
-                        );
-                      } finally {
-                        setGeminiBusy(false);
-                      }
-                    }}
-                  >
-                    {geminiBusy ? <RefreshCw size={14} className="spin" /> : 'Testuj klucz'}
-                  </button>
-                  {geminiTest ? <span className="field-note">{geminiTest}</span> : null}
-                </div>
               </div>
             </motion.div>
           )}

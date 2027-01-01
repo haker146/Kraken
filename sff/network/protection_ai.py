@@ -9,8 +9,11 @@ import time
 from pathlib import Path
 
 from sff.core.utils import sff_data_dir
-from sff.network.gemini_client import generate_json
 from sff.network.protection_taxonomy import LABELS, labels_from_text
+
+
+def generate_json(*_args, **_kwargs):
+    return None
 
 logger = logging.getLogger(__name__)
 

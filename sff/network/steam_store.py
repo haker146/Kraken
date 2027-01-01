@@ -716,7 +716,7 @@ STEAM_BROWSE_SORTS = (
 )
 
 _SEARCH_CARD_RE = re.compile(
-    r'data-ds-appid="(\d+)"[\s\S]{0,2500}?<span class="title">([^<]+)</span>',
+    r'data-ds-appid="(\d+)"[\s\S]{0,6000}?<span class="title">([^<]+)</span>',
     re.IGNORECASE,
 )
 _SEARCH_APPID_RE = re.compile(r'data-ds-appid="(\d+)"')

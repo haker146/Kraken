@@ -1510,7 +1510,8 @@ def _bridge_search_games(bridge, query, offset, per_page, sort_by='updated', tag
                 "has_fallback_data": has_fallback_data(),
             }
 
-        # Tag / sort browse uses Steam search (official tag ids), not games.json.
+        # Tag / sort browse uses Steam search (official tag ids), with fast
+        # fallback to local catalog if Steam returns empty / times out.
         if not query:
             from sff.network.steam_store import search_store_browse
             browse = search_store_browse(
@@ -1526,6 +1527,23 @@ def _bridge_search_games(bridge, query, offset, per_page, sort_by='updated', tag
                 featured = _steam_featured_rows(max(12, int(per_page or 12)))
                 rows = featured[offset:offset + per_page] if featured else []
                 browse["total"] = max(len(featured), int(browse.get("total") or 0))
+            if not rows and tag:
+                # Fallback to local catalog when Steam search/results returns empty
+                if not has_fallback_data():
+                    _ensure_fallback_loaded()
+                tag_label_map = {
+                    "19": "Action", "21": "Adventure", "597": "Casual", "492": "Indie",
+                    "122": "RPG", "599": "Simulation", "9": "Strategy", "701": "Sports",
+                    "699": "Racing", "1667": "Horror", "3859": "Multiplayer",
+                    "4182": "Singleplayer", "1663": "FPS", "1685": "Co-op",
+                }
+                local_tag = tag_label_map.get(str(tag), "")
+                if local_tag:
+                    local_hits = search_games_json(local_tag, limit=max(40, offset + per_page)) or []
+                    if block_nsfw:
+                        local_hits = _filter_store_nsfw_rows(local_hits)
+                    rows = local_hits[offset:offset + per_page]
+                    browse["total"] = len(local_hits)
             result = {
                 "games": rows,
                 "total": int(browse.get("total") or len(rows)),
@@ -2464,24 +2482,6 @@ def _bridge_get_store_game_details(bridge, app_id, language=""):
                 app_id, include_page_media=False, language=steam_lang
             )
             details = fetched if isinstance(fetched, dict) else {}
-
-            def _has_playable_trailer(payload):
-                for movie in (payload or {}).get("movies") or []:
-                    for url in movie.get("urls") or []:
-                        lower = str(url).lower()
-                        if lower.endswith(".mp4") or lower.endswith(".webm") or ".mp4?" in lower:
-                            return True
-                return False
-
-            if details and not _has_playable_trailer(details):
-                try:
-                    fetched = get_app_details_from_store(
-                        app_id, include_page_media=True, language=steam_lang
-                    )
-                    if isinstance(fetched, dict):
-                        details = fetched
-                except Exception:
-                    pass
             if details:
                 cache.set(cache_key, details, ttl=_DETAILS_TTL)
         if not details.get("name"):

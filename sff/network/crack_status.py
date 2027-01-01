@@ -133,22 +133,7 @@ def _maybe_ai_labels(*, live, conflict, steam_notice, pcgw, catalog, scraped, fo
             texts.append(str(chunk))
     if not texts and not conflict and not force:
         return None
-    try:
-        from sff.network.gemini_client import enabled
-        from sff.network.protection_ai import normalize_protection
-        from sff.network.protection_taxonomy import labels_from_text
-        if not enabled():
-            return None
-        mapped = labels_from_text(*texts)
-        if mapped and not conflict and not force:
-            return None
-        rec = normalize_protection(texts)
-        if rec:
-            rec["conflict_context"] = bool(conflict)
-        return rec
-    except Exception as exc:
-        logger.debug("ai labels: %s", exc)
-        return None
+    return None
 
 
 def _crackwatch_signal(game_name, app_id, *, live: bool) -> dict:
@@ -160,29 +145,7 @@ def _crackwatch_signal(game_name, app_id, *, live: bool) -> dict:
     except Exception as exc:
         logger.debug("crackwatch: %s", exc)
         return {}
-    ambiguous = list(signal.get("ambiguous") or [])
-    if ambiguous:
-        try:
-            from sff.network.gemini_client import enabled
-            from sff.network.protection_ai import triage_title
-            if enabled():
-                for item in ambiguous[:3]:
-                    triaged = triage_title(item.get("title") or "", item.get("flair") or "", as_of=item.get("as_of") or "")
-                    if not triaged:
-                        continue
-                    item["kind"] = triaged.get("kind") or item.get("kind")
-                    item["ai"] = True
-                    if triaged.get("kind") in ("released", "update_crack", "denuvo_removed") and not signal.get("active"):
-                        if not item.get("stale"):
-                            signal["kind"] = triaged["kind"]
-                            signal["title"] = item.get("title") or signal.get("title")
-                            signal["url"] = item.get("url") or signal.get("url")
-                            signal["as_of"] = item.get("as_of") or signal.get("as_of")
-                            signal["age_days"] = item.get("age_days")
-                            signal["stale"] = bool(item.get("stale"))
-                            signal["active"] = triaged["kind"] in ("released", "update_crack") and not item.get("stale")
-        except Exception as exc:
-            logger.debug("ai triage: %s", exc)
+    return signal
     return signal
 
 

@@ -59,85 +59,6 @@ jobs:
           print(f"Checked {len(files)} Python files: OK")
           PY
 
-  linux:
-    name: Linux
-    needs: checks
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3.12 python3.12-venv python3.12-dev wget \
-            libfuse2 libatomic1 libnss3 libnspr4 libxkbfile1 \
-            libxkbcommon-x11-0 libxcb-cursor0 libxcb-xkb1 libxcb-image0 \
-            libxcb-keysyms1 libxcb-util1 libxcb-render-util0 libxcb-icccm4 \
-            libxcb-shape0 libasound2t64
-      - name: Generate Google Drive credential shim
-        env:
-          KRAKEN_GDRIVE_CLIENT_ID: ${{ secrets.KRAKEN_GDRIVE_CLIENT_ID || secrets.STEAMIDRA_GDRIVE_CLIENT_ID }}
-          KRAKEN_GDRIVE_CLIENT_SECRET: ${{ secrets.KRAKEN_GDRIVE_CLIENT_SECRET || secrets.STEAMIDRA_GDRIVE_CLIENT_SECRET }}
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          cid = os.environ.get("KRAKEN_GDRIVE_CLIENT_ID", "") or ""
-          secret = os.environ.get("KRAKEN_GDRIVE_CLIENT_SECRET", "") or ""
-          if cid and secret:
-              print("Google Drive OAuth secrets are present")
-          else:
-              print("Google Drive secrets are not set; cloud saves will be disabled in this build")
-              cid = ""
-              secret = ""
-          Path("sff/core/_gc.py").write_text(
-              "# Kraken - generated in CI; do not commit\n"
-              "def get_ci():\n"
-              f"    return {cid!r}\n\n"
-              "def get_cs():\n"
-              f"    return {secret!r}\n",
-              encoding="utf-8",
-          )
-          PY
-      - name: Verify Google Drive support
-        run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install vdf google-auth google-auth-oauthlib google-api-python-client
-          python3 - <<'PY'
-          import sff.core._gc
-          from sff.cloud.google_drive import is_available
-          print("Google Drive imports OK; available=", is_available())
-          PY
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Build React WebUI
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Build Linux AppImage
-        run: bash build_linux_appimage.sh --fresh --skip-ui
-      - name: Create Linux zip
-        run: |
-          VERSION=$(grep '^VERSION =' sff/core/strings.py | cut -d'"' -f2)
-          echo "Building Linux zip for version: $VERSION"
-          zip -j "Kraken-${VERSION}-linux.zip" \
-            "Kraken-${VERSION}-x86_64.AppImage" \
-            kraken_install.sh \
-            steamidra_install.sh \
-            kraken.png
-      - name: Upload Linux
-        uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: Kraken-*-linux.zip
-          if-no-files-found: error
-
   windows:
     name: Windows
     needs: checks
@@ -235,7 +156,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [linux, windows]
+    needs: [windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -247,7 +168,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            linux/Kraken-*-linux.zip
             windows-portable/Kraken-*-windows-portable.zip
             windows-installer/Kraken-*-Setup.exe
           draft: false

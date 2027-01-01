@@ -32,7 +32,6 @@ const SYNC_SLOTS = new Set([
   'set_setting',
   'get_secret_setting',
   'set_secret_setting',
-  'list_gemini_models',
   'get_platform',
   'get_app_version',
   'get_bundled_tool_path',

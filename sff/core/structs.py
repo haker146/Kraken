@@ -214,9 +214,6 @@ class Settings(Enum):
         SettingCustomTypes.FILE,
     )
     STEAM_WEB_API_KEY = SettingItem("steam_web_api_key", "Steam Web API Key", True, str)
-    GEMINI_API_KEY = SettingItem("gemini_api_key", "Google AI Studio (Gemini) API Key", True, str)
-    GEMINI_MODEL = SettingItem("gemini_model", "Gemini model for label triage", False, str)
-    GEMINI_ENABLED = SettingItem("gemini_enabled", "Use Gemini to normalize ambiguous DRM labels", False, bool)
     PLAY_MUSIC = SettingItem("play_music", "Play Music", False, bool)
     THEME = SettingItem("theme", "Theme", False, str)
     UI_THEME = SettingItem("ui_theme", "React UI Theme (default / hogwarts / cyberpunk / rdr2 / indiana)", False, str)
